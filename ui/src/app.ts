@@ -89,13 +89,12 @@ interface UndoAction {
   run: () => Promise<void>;
 }
 
-const app = new App({ name: 'DinoGarden', version: '0.3.0' }, {});
+const app = new App({ name: 'DinoGarden', version: '0.4.0' }, {});
 
 let state: GardenPayload | null = null;
 let updateInfo: GardenPayload['update_info'] | null = null;
 let selectedId: string | null = null;
 let narrowMode: 'lanes' | 'quadrant' = 'quadrant';
-let showAddModal = false;
 let showFossilModal = false;
 let showTriageModal = false;
 let triageSkippedIds = new Set<string>();
@@ -501,9 +500,9 @@ function renderQuadrantCanvas(payload: GardenPayload): string {
         ${
           payload.ideas.length === 0
             ? `
-              <button id="btn-empty-egg" class="empty-egg-btn" title="點擊孵化第一隻恐龍">
+              <button id="btn-empty-egg" class="empty-egg-btn" title="請在對話框輸入 /dino-garden 新增靈感">
                 <div class="egg-wobble">${renderDinoEggSvg(54)}</div>
-                <span class="egg-caption">花園空空的，點這顆恐龍蛋孵化第一個靈感！</span>
+                <span class="egg-caption">花園空空的，在對話框輸入 <code>/dino-garden</code> 孵化靈感！</span>
               </button>
             `
             : ''
@@ -515,7 +514,7 @@ function renderQuadrantCanvas(payload: GardenPayload): string {
               const p = phys.get(idea.id) || { x: 50, y: 50, facingLeft: false };
               const sel = idea.id === selectedId;
               const dimmed = !matchesFilter(idea);
-              const size = compact ? 38 : undefined;
+              const size = compact ? 48 : undefined;
               return `
                 <div class="creature-node ${sel ? 'is-selected' : ''} ${dimmed ? 'is-dimmed' : ''} ${idea.is_expired ? 'is-expired' : ''}"
                      data-id="${esc(idea.id)}"
@@ -590,7 +589,7 @@ function renderInspector(payload: GardenPayload): string {
       <div class="inspector-card empty">
         <div class="empty-emoji">🦖</div>
         <div class="empty-text">
-          花園裡還沒有靈感恐龍，點右上角「+ 新靈感」（或按鍵盤 <code>N</code>）即可孵化第一隻恐龍！
+          在對話框輸入 <code>/dino-garden</code> 即可從目前對話抓 TODO，或說一段故事孵化新恐龍！
         </div>
       </div>
     `;
@@ -690,62 +689,7 @@ function renderInspector(payload: GardenPayload): string {
         ✨ 完成 / 關掉它（同步 Google Sheets → done）
       </button>
 
-      <div class="shortcut-hint">快捷鍵：N 新增 · E 編輯 · ←→ 切換恐龍 · Esc 關閉</div>
-    </div>
-  `;
-}
-
-function renderAddModal(payload: GardenPayload): string {
-  if (!showAddModal) return '';
-  return `
-    <div id="modal-backdrop" class="modal-backdrop" data-close-modal="add">
-      <div class="modal-card">
-        <div class="modal-head">
-          <h3>🦖 孵化新的靈感恐龍</h3>
-          <button id="btn-close-modal" class="icon-btn">✕</button>
-        </div>
-        <form id="add-idea-form" class="modal-form">
-          <label class="field">
-            <span>靈感標題 *</span>
-            <input id="new-title" class="text-input" placeholder="例如：做一個像素風恐龍番茄鐘" required />
-          </label>
-          <label class="field">
-            <span>補充細節</span>
-            <textarea id="new-notes" class="text-input" rows="2" placeholder="記錄想法來源或執行方向..."></textarea>
-          </label>
-          <div class="field-row">
-            <label class="field">
-              <span>重要度</span>
-              <select id="new-priority" class="text-input">
-                <option value="P0">P0（最關鍵）</option>
-                <option value="P1">P1（重要）</option>
-                <option value="P2" selected>P2（一般）</option>
-                <option value="P3">P3（隨手記）</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>有效天數</span>
-              <input id="new-ttl" type="number" min="1" max="365" value="${payload.default_ttl_days || 14}" class="text-input" />
-            </label>
-          </div>
-          <div class="field-row">
-            <label class="field">
-              <span>恐龍穿搭</span>
-              <select id="new-outfit" class="text-input">
-                ${OUTFITS.map((o) => `<option value="${o.key}">${o.emoji} ${o.label}</option>`).join('')}
-              </select>
-            </label>
-            <label class="field">
-              <span>標籤 (選填)</span>
-              <input id="new-tags" class="text-input" placeholder="side-project, ui" />
-            </label>
-          </div>
-          <div class="modal-actions">
-            <button type="button" id="btn-cancel-modal" class="btn-outline">取消</button>
-            <button type="submit" class="btn-primary">放進花園</button>
-          </div>
-        </form>
-      </div>
+      <div class="shortcut-hint">快捷鍵：E 編輯 · ←→ 切換恐龍 · Esc 關閉 · 新增請用 /dino-garden</div>
     </div>
   `;
 }
@@ -867,7 +811,6 @@ function render() {
           }
           <span id="update-slot"></span>
           ${renderSheetButton(state)}
-          <button id="btn-open-add" class="btn-primary sm" ${state.sheet_ready ? '' : 'disabled title="請先連結 Google Sheets"'}>+ 新靈感</button>
         </div>
       </header>
 
@@ -889,7 +832,6 @@ function render() {
       }
 
       <div id="toast-pill" class="toast-pill"></div>
-      ${renderAddModal(state)}
       ${renderFossilModal(state)}
       ${renderTriageModal(state)}
     </div>
@@ -899,10 +841,7 @@ function render() {
   renderToastInPlace();
   wireEvents();
 
-  // Focus active form input cleanly
-  if (showAddModal) {
-    (document.getElementById('new-title') as HTMLInputElement | null)?.focus();
-  } else if (editingText) {
+  if (editingText) {
     (document.getElementById('edit-title') as HTMLInputElement | null)?.focus();
   }
 }
@@ -1021,7 +960,6 @@ function wireEvents() {
     backdrop.addEventListener('click', (e) => {
       if (e.target !== backdrop) return;
       const which = backdrop.dataset.closeModal;
-      if (which === 'add') showAddModal = false;
       if (which === 'fossil') showFossilModal = false;
       if (which === 'triage') showTriageModal = false;
       render();
@@ -1061,41 +999,8 @@ function wireEvents() {
     await callServer('app_get_state');
   });
 
-  const openAdd = () => {
-    if (!state?.sheet_ready) return;
-    showAddModal = true;
-    render();
-  };
-  document.getElementById('btn-open-add')?.addEventListener('click', openAdd);
-  document.getElementById('btn-empty-egg')?.addEventListener('click', openAdd);
-  document.getElementById('btn-close-modal')?.addEventListener('click', () => {
-    showAddModal = false;
-    render();
-  });
-  document.getElementById('btn-cancel-modal')?.addEventListener('click', () => {
-    showAddModal = false;
-    render();
-  });
-
-  document.getElementById('add-idea-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const title = (document.getElementById('new-title') as HTMLInputElement).value.trim();
-    const notes = (document.getElementById('new-notes') as HTMLTextAreaElement).value.trim();
-    const priority = (document.getElementById('new-priority') as HTMLSelectElement).value as PriorityKey;
-    const ttlDays = Number((document.getElementById('new-ttl') as HTMLInputElement).value || 14);
-    const outfit = (document.getElementById('new-outfit') as HTMLSelectElement).value as OutfitKey;
-    const tags = parseTagsInput((document.getElementById('new-tags') as HTMLInputElement).value || '');
-    if (!title) return;
-    showAddModal = false;
-    await callServer('app_create_idea', {
-      title,
-      notes,
-      priority,
-      ttl_days: ttlDays,
-      outfit,
-      tags,
-    });
-    showToast(`🦖 已孵化「${title}」並寫入 Google Sheets！`);
+  document.getElementById('btn-empty-egg')?.addEventListener('click', () => {
+    showToast('💬 請在對話框輸入 /dino-garden 來孵化新的靈感恐龍！');
   });
 
   document.querySelectorAll<HTMLElement>('[data-select]').forEach((el) => {
@@ -1413,11 +1318,10 @@ function tick(ts: number) {
   requestAnimationFrame(tick);
 }
 
-// Global keyboard shortcuts (N, E, Esc, Arrow keys)
+// Global keyboard shortcuts (E, Esc, Arrow keys)
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (showAddModal || showFossilModal || showTriageModal || editingText) {
-      showAddModal = false;
+    if (showFossilModal || showTriageModal || editingText) {
       showFossilModal = false;
       showTriageModal = false;
       editingText = false;
@@ -1430,11 +1334,7 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
   if (!state?.sheet_ready) return;
 
-  if (e.key === 'n' || e.key === 'N') {
-    e.preventDefault();
-    showAddModal = true;
-    render();
-  } else if ((e.key === 'e' || e.key === 'E') && selectedId) {
+  if ((e.key === 'e' || e.key === 'E') && selectedId) {
     e.preventDefault();
     editingText = !editingText;
     render();
@@ -1460,7 +1360,7 @@ window.addEventListener('resize', () => {
     const nowNarrow = isNarrow();
     if (nowNarrow !== lastNarrowState) {
       lastNarrowState = nowNarrow;
-      if (state && !showAddModal && !editingText) {
+      if (state && !editingText) {
         render();
       }
     }

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import base64
 import os
+import random
 from pathlib import Path
 from typing import Any
 
@@ -12,10 +13,21 @@ from mcp.types import CallToolResult, Icon, TextContent
 from . import __version__
 from .google_auth import get_auth_status, run_interactive_auth
 from .sheets_sync import SheetsSync
-from .store import PROJECT_ROOT, IdeaStore, get_data_dir
+from .store import (
+    PROJECT_ROOT,
+    VALID_OUTFITS,
+    IdeaStore,
+    get_data_dir,
+    normalize_outfit,
+    normalize_priority,
+    normalize_tags,
+)
 from .updater import apply_update, check_for_updates, get_short_head
 
 APP_URI = "ui://dinogarden/app.html"
+CARD_URI = "ui://dinogarden/card.html"
+
+INLINE_CARD_META = {"ui": {"resourceUri": CARD_URI}}
 
 PANE_META = {
     "ui": {"resourceUri": APP_URI},
@@ -120,6 +132,81 @@ def create_server(
         if not html_path.exists():
             return "<html><body><h3>DinoGarden UI 尚未建置，請於 ui/ 執行 npm run build</h3></body></html>"
         return html_path.read_text(encoding="utf-8")
+
+    @mcp.resource(
+        CARD_URI,
+        name="DinoGarden 靈感確認卡",
+        mime_type="text/html;profile=mcp-app",
+        meta={"ui": {"prefersBorder": False}},
+    )
+    def card_html() -> str:
+        override = os.environ.get("DINOGARDEN_CARD_HTML")
+        html_path = (
+            Path(override) if override else (PROJECT_ROOT / "ui" / "dist" / "card.html")
+        )
+        if not html_path.exists():
+            return "<html><body><h3>DinoGarden Card UI 尚未建置，請於 ui/ 執行 npm run build</h3></body></html>"
+        return html_path.read_text(encoding="utf-8")
+
+    @mcp.tool(
+        name="draft_idea_card",
+        title="預覽並確認 DinoGarden 靈感卡片",
+        icons=logo_icons,
+        meta=INLINE_CARD_META,
+    )
+    def draft_idea_card(
+        drafts: list[dict[str, Any]],
+        source_mode: str = "story",
+    ) -> CallToolResult:
+        """在對話中顯示可手動微調的靈感預覽卡片（支援單筆或多筆勾選），讓使用者按「新增」或「取消」。"""
+        if sync.has_service():
+            _require_sheet()
+        normalized: list[dict[str, Any]] = []
+        pool = list(VALID_OUTFITS)
+        random.shuffle(pool)
+        for idx, raw in enumerate(drafts or []):
+            if not isinstance(raw, dict):
+                continue
+            title = str(raw.get("title", "")).strip()
+            if not title:
+                continue
+            raw_outfit = str(raw.get("outfit", "")).strip().lower()
+            chosen_outfit = (
+                raw_outfit if raw_outfit in VALID_OUTFITS else pool[idx % len(pool)]
+            )
+            try:
+                ttl = float(raw.get("ttl_days", 14))
+                ttl = max(1.0, ttl)
+            except (TypeError, ValueError):
+                ttl = 14.0
+            normalized.append(
+                {
+                    "title": title,
+                    "notes": str(raw.get("notes", "")).strip(),
+                    "priority": normalize_priority(raw.get("priority")),
+                    "ttl_days": int(ttl) if ttl % 1 == 0 else round(ttl, 1),
+                    "outfit": normalize_outfit(chosen_outfit),
+                    "tags": normalize_tags(raw.get("tags")),
+                    "checked": True,
+                }
+            )
+
+        payload = _build_payload(
+            store,
+            sync,
+            {
+                "source_mode": "context" if source_mode == "context" else "story",
+                "drafts": normalized,
+            },
+        )
+        text = (
+            f"已在對話中產生 {len(normalized)} 筆 DinoGarden 靈感草稿卡片，"
+            "請使用者直接在卡片中微調欄位後點選「新增」或「取消」。"
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text=text)],
+            structuredContent=payload,
+        )
 
     @mcp.tool(
         name="open_dino_garden",
@@ -394,6 +481,58 @@ def create_server(
         )
         return CallToolResult(
             content=[TextContent(type="text", text="Created")],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_create_ideas_batch(items: list[dict[str, Any]]) -> CallToolResult:
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(
+                store,
+                sync,
+                {"requires_sheet_setup": True, "sync_result": ensured},
+            )
+            return CallToolResult(
+                content=[TextContent(type="text", text="Google Sheets setup required")],
+                structuredContent=payload,
+            )
+
+        created: list[dict[str, Any]] = []
+        sync_results: list[dict[str, Any]] = []
+        for raw in items or []:
+            if not isinstance(raw, dict):
+                continue
+            title = str(raw.get("title", "")).strip()
+            if not title:
+                continue
+            try:
+                ttl = float(raw.get("ttl_days", 14))
+            except (TypeError, ValueError):
+                ttl = 14.0
+            idea = store.add_idea(
+                title=title,
+                notes=str(raw.get("notes", "")).strip(),
+                priority=str(raw.get("priority", "P2")),
+                ttl_days=ttl,
+                outfit=str(raw.get("outfit", "")).strip() or None,
+                tags=raw.get("tags"),
+            )
+            sr = _safe_upsert(idea["id"])
+            created.append(idea)
+            sync_results.append(sr)
+
+        payload = _build_payload(
+            store,
+            sync,
+            {
+                "created_ideas": created,
+                "sync_results": sync_results,
+                "selected_id": created[-1]["id"] if created else None,
+            },
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text=f"Created {len(created)} ideas")],
             structuredContent=payload,
         )
 

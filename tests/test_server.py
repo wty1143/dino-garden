@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from src.server import APP_URI, create_server
+from src.server import APP_URI, CARD_URI, create_server
 from tests.test_sheets_sync import FakeSheetsService
 
 
@@ -33,6 +33,7 @@ def test_mcp_server_tools_and_resource(tmp_path: Path):
         tool_names = {t.name for t in tools}
         assert {
             "open_dino_garden",
+            "draft_idea_card",
             "add_idea",
             "list_ideas",
             "update_idea",
@@ -41,6 +42,7 @@ def test_mcp_server_tools_and_resource(tmp_path: Path):
             "sync_dino_garden",
             "app_get_state",
             "app_create_idea",
+            "app_create_ideas_batch",
             "app_update_idea",
             "app_complete_idea",
             "app_reopen_idea",
@@ -108,11 +110,43 @@ def test_mcp_server_tools_and_resource(tmp_path: Path):
         assert pub_done["stats"]["active_count"] == 0
         assert pub_done["stats"]["total_done"] == 1
 
-        # Verify built HTML resource loads cleanly
+        # Test inline draft_idea_card (context multi-item mode) & batch create
+        draft_res = (
+            await mcp.call_tool(
+                "draft_idea_card",
+                {
+                    "source_mode": "context",
+                    "drafts": [
+                        {"title": "點子一", "priority": "P1", "ttl_days": 5},
+                        {"title": "點子二", "notes": "從對話抓出的", "priority": "P2"},
+                    ],
+                },
+            )
+        ).structured_content
+        assert draft_res["source_mode"] == "context"
+        assert len(draft_res["drafts"]) == 2
+        assert draft_res["drafts"][0]["outfit"] != ""
+
+        batch_res = (
+            await mcp.call_tool(
+                "app_create_ideas_batch",
+                {"items": draft_res["drafts"]},
+            )
+        ).structured_content
+        assert len(batch_res["created_ideas"]) == 2
+        assert batch_res["stats"]["active_count"] == 2
+
+        # Verify built HTML resources load cleanly
         resources = await mcp.read_resource(APP_URI)
         html_text = resources[0].content
         assert "<!doctype html>" in html_text.lower()
         assert "dinogarden" in html_text.lower()
         assert len(html_text) > 50_000
+
+        card_resources = await mcp.read_resource(CARD_URI)
+        card_html = card_resources[0].content
+        assert "<!doctype html>" in card_html.lower()
+        assert "dinogarden card" in card_html.lower()
+        assert len(card_html) > 50_000
 
     asyncio.run(_run())

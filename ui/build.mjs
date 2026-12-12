@@ -92,7 +92,7 @@ const html = `<!doctype html>
     }
 
     .app-shell {
-      max-width: 1120px;
+      max-width: 1400px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
@@ -311,7 +311,7 @@ const html = `<!doctype html>
 
     .main-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 330px;
+      grid-template-columns: minmax(0, 1fr) 300px;
       gap: 12px;
       align-items: start;
     }
@@ -341,13 +341,13 @@ const html = `<!doctype html>
 
     .quadrant-canvas {
       position: relative;
-      height: 470px;
+      height: clamp(560px, calc(100vh - 150px), 800px);
       border-radius: 16px;
       border: 1px solid var(--border);
       background: var(--card);
       overflow: hidden;
     }
-    .quadrant-canvas.is-compact { height: 340px; }
+    .quadrant-canvas.is-compact { height: clamp(440px, 58vh, 580px); }
 
     .scenery-layer {
       position: absolute;
@@ -1016,3 +1016,362 @@ fs.mkdirSync(path.resolve('dist'), { recursive: true });
 fs.writeFileSync(path.resolve('dist/app.html'), html, 'utf8');
 const kb = (Buffer.byteLength(html, 'utf8') / 1024).toFixed(1);
 console.log(`Built dist/app.html (${kb} KiB)`);
+
+// Build Inline Conversation Confirmation Card (dist/card.html)
+const cardResult = await esbuild.build({
+  entryPoints: ['src/card.ts'],
+  bundle: true,
+  minify: true,
+  format: 'esm',
+  target: 'es2022',
+  write: false,
+});
+
+const cardJs = cardResult.outputFiles[0].text;
+
+const cardHtml = `<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DinoGarden Card</title>
+  <style>
+    :root {
+      --bg: var(--color-background-primary, #f6f5f2);
+      --card: var(--color-background-secondary, #ffffff);
+      --surface: var(--color-background-tertiary, rgba(24, 24, 27, 0.04));
+      --border: var(--color-border-primary, rgba(24, 24, 27, 0.14));
+      --border-soft: var(--color-border-secondary, rgba(24, 24, 27, 0.08));
+      --ink: var(--color-text-primary, #1f2328);
+      --muted: var(--color-text-secondary, #64748b);
+      --accent: var(--color-ring-primary, #5e7a67);
+      --accent-fg: #ffffff;
+      --ok: var(--color-text-success, #16a34a);
+      --warn: var(--color-text-warning, #c27803);
+      --danger: var(--color-text-danger, #c75146);
+      --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", sans-serif);
+      --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg: var(--color-background-primary, #121316);
+      --card: var(--color-background-secondary, #1a1c20);
+      --surface: var(--color-background-tertiary, rgba(255, 255, 255, 0.06));
+      --border: var(--color-border-primary, rgba(255, 255, 255, 0.13));
+      --border-soft: var(--color-border-secondary, rgba(255, 255, 255, 0.08));
+      --ink: var(--color-text-primary, #f1f5f9);
+      --muted: var(--color-text-secondary, #94a3b8);
+      --accent: var(--color-ring-primary, #83a08d);
+      --accent-fg: #0b1610;
+      --ok: var(--color-text-success, #34d399);
+      --warn: var(--color-text-warning, #fbbf24);
+      --danger: var(--color-text-danger, #f28b82);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 6px 2px;
+      background: transparent;
+      color: var(--ink);
+      font-family: var(--font);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    input, textarea, select { font-family: inherit; }
+
+    .card-shell {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .done-shell { padding: 11px 14px; font-size: 12px; }
+    .saved-shell { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+
+    .loading, .empty-msg { padding: 12px 4px; color: var(--muted); font-size: 12px; }
+    .muted { color: var(--muted); }
+
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .card-title { font-size: 14px; font-weight: 700; }
+    .card-sub { font-size: 12px; color: var(--muted); }
+
+    .auth-banner, .err-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      font-size: 12px;
+      background: var(--surface);
+      border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+    }
+    .err-banner {
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+    }
+
+    /* Single Draft Form */
+    .single-grid {
+      display: flex;
+      gap: 14px;
+      align-items: flex-start;
+    }
+    @media (max-width: 480px) {
+      .single-grid { flex-direction: column; align-items: stretch; }
+      .dino-preview-col { flex-direction: row !important; justify-content: flex-start !important; }
+    }
+    .dino-preview-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .dino-box {
+      width: 78px;
+      height: 78px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mini-reroll {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      border-radius: 8px;
+      padding: 3px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .fields-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .field-input {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      font-size: 13px;
+    }
+    .field-input.sm { padding: 5px 8px; font-size: 12px; }
+    .field-input.title-in { font-weight: 700; }
+
+    .inline-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .seg-pills {
+      display: inline-flex;
+      gap: 4px;
+    }
+    .seg-pills.compact { gap: 2px; }
+    .pill-opt {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      border-radius: 7px;
+      padding: 4px 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .seg-pills.compact .pill-opt { padding: 3px 6px; }
+    .pill-opt.active {
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: var(--accent);
+    }
+
+    .ttl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .ttl-num {
+      width: 54px;
+      padding: 4px 6px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 12px;
+      text-align: center;
+    }
+
+    /* Multi Draft Checklist */
+    .multi-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .multi-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border-soft);
+      transition: opacity 0.16s ease;
+    }
+    .multi-item.unchecked { opacity: 0.45; }
+    .chk-wrap { padding-top: 8px; cursor: pointer; }
+    .chk-wrap input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+    .mini-avatar-btn {
+      border: 1px solid var(--border-soft);
+      background: var(--card);
+      border-radius: 10px;
+      width: 46px;
+      height: 46px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .multi-fields {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .multi-top-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .multi-top-row .title-in { flex: 1; min-width: 140px; }
+    .ttl-select {
+      padding: 4px 6px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .multi-sub-row {
+      display: grid;
+      grid-template-columns: 1fr 120px;
+      gap: 6px;
+    }
+    @media (max-width: 480px) {
+      .multi-sub-row { grid-template-columns: 1fr; }
+    }
+
+    /* Footer Buttons */
+    .card-footer {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 8px;
+      padding-top: 4px;
+    }
+    .btn-cancel {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      padding: 7px 14px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-confirm, .btn-primary {
+      border: none;
+      background: var(--accent);
+      color: var(--accent-fg);
+      padding: 7px 16px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary.sm { padding: 5px 10px; }
+    .btn-confirm:disabled, .btn-cancel:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* Saved Receipt */
+    .saved-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .saved-title { font-size: 13px; font-weight: 700; color: var(--ok); }
+    .link-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      border-radius: 7px;
+      padding: 4px 9px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .saved-items {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .saved-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px 4px 6px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border-soft);
+      font-size: 12px;
+    }
+    .chip-prio { font-family: var(--mono); font-weight: 700; color: var(--accent); }
+    .chip-title { font-weight: 600; }
+    .chip-days { font-family: var(--mono); color: var(--muted); }
+
+    /* Leg frame static default for inline card */
+    .leg-f1 { display: block; }
+    .leg-f2 { display: none; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module">${cardJs}</script>
+</body>
+</html>
+`;
+
+fs.writeFileSync(path.resolve('dist/card.html'), cardHtml, 'utf8');
+const cardKb = (Buffer.byteLength(cardHtml, 'utf8') / 1024).toFixed(1);
+console.log(`Built dist/card.html (${cardKb} KiB)`);

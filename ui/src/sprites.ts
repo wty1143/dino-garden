@@ -120,7 +120,7 @@ export function renderDinoSvg(
   const bodyColor = MORANDI_THEME.dinoColors[priority] || MORANDI_THEME.dinoColors.P2;
   const size =
     customSize ??
-    (priority === 'P0' ? 56 : priority === 'P1' ? 52 : priority === 'P2' ? 48 : 44);
+    (priority === 'P0' ? 68 : priority === 'P1' ? 64 : priority === 'P2' ? 58 : 54);
 
   // Subtle grounded shadow + urgent pixel dust puffs
   const groundShadow = `
