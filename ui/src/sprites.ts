@@ -40,32 +40,31 @@ export interface QuadrantStyle {
 }
 
 export const MORANDI_THEME = {
-  tagline: '2D 像素恐龍 × 莫蘭迪 3D 配件 — 越快過期腳步越快沿賽道向右衝刺',
   quads: {
     Q2: {
-      name: '🌿 溫室育苗台 (重要·不急)',
-      shortName: '🌿 重要·不急',
+      name: '重要 · 不急',
+      shortName: '重要 · 不急',
       bg: 'rgba(138, 162, 146, 0.13)',
       pillBg: 'var(--q2-bg)',
       pillText: 'var(--q2-text)',
     },
     Q1: {
-      name: '🏺 陶土衝刺區 (重要·急)',
-      shortName: '🏺 重要·急',
+      name: '重要 · 急',
+      shortName: '重要 · 急',
       bg: 'rgba(198, 127, 114, 0.14)',
       pillBg: 'var(--q1-bg)',
       pillText: 'var(--q1-text)',
     },
     Q4: {
-      name: '☁️ 燕麥散步區 (次要·不急)',
-      shortName: '☁️ 次要·不急',
+      name: '次要 · 不急',
+      shortName: '次要 · 不急',
       bg: 'rgba(142, 164, 184, 0.11)',
       pillBg: 'var(--q4-bg)',
       pillText: 'var(--q4-text)',
     },
     Q3: {
-      name: '🌾 暖沙快閃區 (次要·急)',
-      shortName: '🌾 次要·急',
+      name: '次要 · 急',
+      shortName: '次要 · 急',
       bg: 'rgba(209, 174, 125, 0.14)',
       pillBg: 'var(--q3-bg)',
       pillText: 'var(--q3-text)',

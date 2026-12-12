@@ -92,7 +92,7 @@ function renderSingleForm(item: DraftItem): string {
         <div class="dino-box">
           ${renderDinoSvg(item.priority, item.outfit, item.ttl_days <= 3, 62)}
         </div>
-        <button type="button" class="mini-reroll" data-reroll="0" title="隨機換一隻恐龍穿搭">🎲 換穿搭</button>
+        <button type="button" class="mini-reroll" data-reroll="0" title="更換外觀">🎲</button>
       </div>
 
       <div class="fields-col">
@@ -184,7 +184,7 @@ function render() {
   if (status === 'cancelled') {
     root.innerHTML = `
       <div class="card-shell done-shell">
-        <span class="muted">已取消，未寫入 DinoGarden。</span>
+        <span class="muted">已取消</span>
       </div>
     `;
     return;
@@ -195,8 +195,8 @@ function render() {
     root.innerHTML = `
       <div class="card-shell saved-shell">
         <div class="saved-head">
-          <span class="saved-title">✅ 已新增 ${createdList.length} 隻靈感恐龍至 DinoGarden（同步 Google Sheets）</span>
-          ${sheetUrl ? `<button type="button" id="btn-card-sheet" class="link-btn">📊 開啟試算表</button>` : ''}
+          <span class="saved-title">已新增 ${createdList.length} 筆至 DinoGarden</span>
+          ${sheetUrl ? `<button type="button" id="btn-card-sheet" class="link-btn">開啟試算表</button>` : ''}
         </div>
         <div class="saved-items">
           ${createdList
@@ -206,7 +206,7 @@ function render() {
                 ${renderDinoSvg(c.priority, c.outfit, c.days_left <= 3, 30)}
                 <span class="chip-prio">${c.priority}</span>
                 <span class="chip-title">${esc(c.title)}</span>
-                <span class="chip-days">剩 ${c.days_left} 天</span>
+                <span class="chip-days">${c.days_left} 天</span>
               </div>
             `,
             )
@@ -222,24 +222,20 @@ function render() {
 
   const checkedCount = drafts.filter((d) => d.checked && d.title.trim().length > 0).length;
   const isMulti = drafts.length > 1;
-  const headerText =
-    payload.source_mode === 'context'
-      ? `🦖 從目前對話抓出 ${drafts.length} 筆靈感 / TODO`
-      : '🦖 確認要放進 DinoGarden 的靈感';
+  const headerText = isMulti ? `新增至 DinoGarden（${drafts.length}）` : '新增至 DinoGarden';
 
   root.innerHTML = `
     <div class="card-shell">
       <div class="card-head">
         <div class="card-title">${headerText}</div>
-        <span class="card-sub">可先微調內容、Priority 或天數再新增</span>
       </div>
 
       ${
         !payload.sheet_ready
           ? `
             <div class="auth-banner">
-              <span>⚠️ 尚未連結 Google Sheets，請先完成一次性授權。</span>
-              <button type="button" id="btn-card-auth" class="btn-primary sm">🔐 立即授權並建立試算表</button>
+              <span>請先連結 Google Sheets</span>
+              <button type="button" id="btn-card-auth" class="btn-primary sm">連結 Google Sheets</button>
             </div>
           `
           : ''
@@ -249,7 +245,7 @@ function render() {
 
       ${
         drafts.length === 0
-          ? `<div class="empty-msg">沒有偵測到可新增的靈感項目。</div>`
+          ? `<div class="empty-msg">沒有可新增的項目</div>`
           : isMulti
             ? renderMultiList()
             : renderSingleForm(drafts[0])
@@ -262,10 +258,10 @@ function render() {
         }>
           ${
             status === 'saving'
-              ? '⏳ 寫入中...'
+              ? '儲存中...'
               : isMulti
-                ? `🦖 新增勾選項目 (${checkedCount})`
-                : '🦖 新增至 DinoGarden'
+                ? `新增 (${checkedCount})`
+                : '新增'
           }
         </button>
       </div>
@@ -351,7 +347,7 @@ function wireCardEvents() {
       if (confirmBtn && payload) {
         const cnt = drafts.filter((d) => d.checked && d.title.trim().length > 0).length;
         confirmBtn.disabled = status === 'saving' || cnt === 0 || !payload.sheet_ready;
-        if (drafts.length > 1) confirmBtn.textContent = `🦖 新增勾選項目 (${cnt})`;
+        if (drafts.length > 1) confirmBtn.textContent = `新增 (${cnt})`;
       }
     };
     el.addEventListener('input', syncField);

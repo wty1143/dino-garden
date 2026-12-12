@@ -415,32 +415,32 @@ function renderOnboardingGate(payload: GardenPayload): string {
         </div>
       </div>
 
-      <h2 class="onboard-title">歡迎來到 DinoGarden！請先連結 Google Sheets</h2>
+      <h2 class="onboard-title">連結 Google Sheets</h2>
       <p class="onboard-desc">
-        Google Sheets 是 DinoGarden 的必要雲端資料庫：每台電腦都會在本機 <code>state.json</code> 綁定一份專屬試算表（若尚未存在，授權後會自動為你建立 <strong>DinoGarden - My Ideas</strong>）。
+        DinoGarden 使用 Google Sheets 儲存並同步你的靈感。完成授權後會自動為這台電腦建立專屬試算表。
       </p>
 
       ${
         auth.authorized
           ? `
             <button id="btn-gate-create-sheet" class="btn-primary lg">
-              📊 自動建立 DinoGarden 試算表並開始使用
+              建立試算表並開始使用
             </button>
           `
           : auth.has_client_credentials
             ? `
               <button id="btn-gate-auth" class="btn-primary lg">
-                🔐 授權 Google 帳號並自動建立試算表
+                連結 Google Sheets
               </button>
-              <p class="onboard-hint">已偵測到本機 OAuth 憑證，點擊後僅需在瀏覽器同意一次權限即可。</p>
+              <p class="onboard-hint">點擊後於瀏覽器完成一次授權即可。</p>
             `
             : `
               <div class="cred-box">
-                <div class="cred-title">尚未偵測到 Google OAuth 憑證</div>
-                <p>若你是從他人分享取得此 Plugin，請將 Google Cloud Desktop OAuth 憑證放至以下任一路徑：</p>
+                <div class="cred-title">找不到 Google OAuth 憑證</div>
+                <p>請將 Google Cloud Desktop OAuth 憑證放至以下任一路徑：</p>
                 <code class="path-box">~/.config/gspread/credentials.json</code>
                 <code class="path-box">${esc(fallbackSecretPath)}</code>
-                <button id="btn-gate-recheck" class="btn-outline">↻ 放好了，重新檢查憑證</button>
+                <button id="btn-gate-recheck" class="btn-outline">重新檢查</button>
               </div>
             `
       }
@@ -454,9 +454,8 @@ function renderQuadrantCanvas(payload: GardenPayload): string {
   return `
     <div class="garden-wrap">
       <div class="axis-top">
-        <span>← 時間充裕（不急）</span>
-        <span class="axis-mid">${compact ? '莫蘭迪恐龍賽道' : esc(MORANDI_THEME.tagline)}</span>
-        <span>快過期（≤ ${payload.urgent_threshold_days} 天）→</span>
+        <span>← 不急</span>
+        <span>急（≤ ${payload.urgent_threshold_days} 天）→</span>
       </div>
       <div id="quadrant-canvas" class="quadrant-canvas ${compact ? 'is-compact' : ''}">
         <div class="scenery-layer">${renderDioramaScenery(payload.stats.expired_count)}</div>
@@ -474,19 +473,12 @@ function renderQuadrantCanvas(payload: GardenPayload): string {
           ${(['Q2', 'Q1', 'Q4', 'Q3'] as const)
             .map((q) => {
               const cfg = MORANDI_THEME.quads[q];
-              const sub =
-                q === 'Q2'
-                  ? 'P0–P1 · 不急'
-                  : q === 'Q1'
-                    ? 'P0–P1 · 急'
-                    : q === 'Q4'
-                      ? 'P2–P3 · 不急'
-                      : 'P2–P3 · 急';
+              const sub = q === 'Q2' || q === 'Q1' ? 'P0–P1' : 'P2–P3';
               return `
                 <div class="quad-zone quad-${q}" data-quad="${q}" style="background:${cfg.bg}">
                   <div class="quad-head">
                     <span class="quad-pill" style="background:${cfg.pillBg};color:${cfg.pillText}">
-                      ${esc(compact ? cfg.shortName : cfg.name)}
+                      ${esc(cfg.name)}
                     </span>
                     <span class="quad-sub">${sub}</span>
                   </div>
@@ -495,14 +487,14 @@ function renderQuadrantCanvas(payload: GardenPayload): string {
             })
             .join('')}
         </div>
-        <div class="axis-left">重要度 (P3 → P0) ↑</div>
+        <div class="axis-left">重要度 ↑</div>
 
         ${
           payload.ideas.length === 0
             ? `
-              <button id="btn-empty-egg" class="empty-egg-btn" title="請在對話框輸入 /dino-garden 新增靈感">
+              <button id="btn-empty-egg" class="empty-egg-btn">
                 <div class="egg-wobble">${renderDinoEggSvg(54)}</div>
-                <span class="egg-caption">花園空空的，在對話框輸入 <code>/dino-garden</code> 孵化靈感！</span>
+                <span class="egg-caption">輸入 <code>/dino-garden</code> 新增靈感</span>
               </button>
             `
             : ''
@@ -587,9 +579,8 @@ function renderInspector(payload: GardenPayload): string {
   if (!idea) {
     return `
       <div class="inspector-card empty">
-        <div class="empty-emoji">🦖</div>
         <div class="empty-text">
-          在對話框輸入 <code>/dino-garden</code> 即可從目前對話抓 TODO，或說一段故事孵化新恐龍！
+          點選恐龍查看詳情，或輸入 <code>/dino-garden</code> 新增靈感。
         </div>
       </div>
     `;
@@ -601,33 +592,30 @@ function renderInspector(payload: GardenPayload): string {
   return `
     <div class="inspector-card">
       <div class="insp-top">
-        <span class="insp-kicker">靈感恐龍卡片</span>
-        <div class="insp-top-right">
-          <button id="btn-toggle-edit" class="mini-btn" title="編輯文字 (E)">${editingText ? '取消' : '✏️ 編輯'}</button>
-          <span class="insp-badge">${esc(idea.id)} · ${idea.priority}</span>
-        </div>
+        <span class="insp-badge">${esc(idea.priority)} · ${esc(idea.id)}</span>
+        <button id="btn-toggle-edit" class="mini-btn" title="編輯 (E)">${editingText ? '取消' : '編輯'}</button>
       </div>
 
       ${
         editingText
           ? `
             <form id="edit-idea-form" class="edit-form">
-              <input id="edit-title" class="text-input" value="${esc(idea.title)}" placeholder="靈感標題" required />
-              <textarea id="edit-notes" class="text-input" rows="2" placeholder="補充說明...">${esc(idea.notes)}</textarea>
-              <input id="edit-tags" class="text-input" value="${esc((idea.tags || []).join(', '))}" placeholder="標籤（逗號分隔，如 side-project, ui）" />
+              <input id="edit-title" class="text-input" value="${esc(idea.title)}" placeholder="標題" required />
+              <textarea id="edit-notes" class="text-input" rows="2" placeholder="備註...">${esc(idea.notes)}</textarea>
+              <input id="edit-tags" class="text-input" value="${esc((idea.tags || []).join(', '))}" placeholder="標籤（逗號分隔）" />
               <div class="edit-actions">
-                <button type="submit" class="btn-primary sm">儲存變更</button>
+                <button type="submit" class="btn-primary sm">儲存</button>
               </div>
             </form>
           `
           : `
             <div class="insp-hero">
               <div class="insp-avatar">
-                ${renderDinoSvg(idea.priority, idea.outfit, idea.is_urgent, 56)}
+                ${renderDinoSvg(idea.priority, idea.outfit, idea.is_urgent, 58)}
               </div>
               <div class="insp-info">
                 <h3 class="insp-title">${esc(idea.title)}</h3>
-                <p class="insp-notes">${idea.notes ? esc(idea.notes) : '（沒有額外備註）'}</p>
+                ${idea.notes ? `<p class="insp-notes">${esc(idea.notes)}</p>` : ''}
               </div>
             </div>
             ${
@@ -639,7 +627,7 @@ function renderInspector(payload: GardenPayload): string {
       }
 
       <div class="insp-section">
-        <div class="section-label">變裝配件（10 款 Accessory Packs）</div>
+        <div class="section-label">外觀</div>
         <div class="outfit-grid">
           ${OUTFITS.map(
             (o) => `
@@ -654,7 +642,7 @@ function renderInspector(payload: GardenPayload): string {
 
       <div class="expiry-box">
         <div class="expiry-row">
-          <span class="muted">有效期限</span>
+          <span class="muted">期限</span>
           <span class="expiry-val ${idea.is_urgent ? 'urgent' : ''}">${formatDaysLeft(idea)}</span>
         </div>
         <div class="progress-track">
@@ -663,7 +651,7 @@ function renderInspector(payload: GardenPayload): string {
       </div>
 
       <div class="insp-section">
-        <div class="section-label">重要度 (Priority)</div>
+        <div class="section-label">重要度</div>
         <div class="prio-grid">
           ${(['P0', 'P1', 'P2', 'P3'] as const)
             .map(
@@ -676,20 +664,18 @@ function renderInspector(payload: GardenPayload): string {
       </div>
 
       <div class="insp-section">
-        <div class="section-label">快速延期 / 降級</div>
+        <div class="section-label">延期</div>
         <div class="snooze-row">
-          <button class="btn-outline" data-extend="3">⏳ +3d</button>
-          <button class="btn-outline" data-extend="7">⏳ +7d</button>
-          <button class="btn-outline" data-extend="30">⏳ +30d</button>
-          <button id="btn-demote" class="btn-outline" ${idea.priority === 'P3' ? 'disabled' : ''} title="降低一級 Priority">⬇️</button>
+          <button class="btn-outline" data-extend="3">+3 天</button>
+          <button class="btn-outline" data-extend="7">+7 天</button>
+          <button class="btn-outline" data-extend="30">+30 天</button>
+          <button id="btn-demote" class="btn-outline" ${idea.priority === 'P3' ? 'disabled' : ''} title="降低重要度">↓</button>
         </div>
       </div>
 
       <button id="btn-done" class="btn-done" ${busy ? 'disabled' : ''}>
-        ✨ 完成 / 關掉它（同步 Google Sheets → done）
+        ✓ 標記完成
       </button>
-
-      <div class="shortcut-hint">快捷鍵：E 編輯 · ←→ 切換恐龍 · Esc 關閉 · 新增請用 /dino-garden</div>
     </div>
   `;
 }
@@ -701,12 +687,12 @@ function renderFossilModal(payload: GardenPayload): string {
     <div id="fossil-backdrop" class="modal-backdrop" data-close-modal="fossil">
       <div class="modal-card">
         <div class="modal-head">
-          <h3>🦴 恐龍化石博物館（已完成 ${payload.stats.total_done} 筆）</h3>
+          <h3>已完成（${payload.stats.total_done}）</h3>
           <button id="btn-close-fossil" class="icon-btn">✕</button>
         </div>
         ${
           doneList.length === 0
-            ? '<div class="empty-text" style="padding:18px 0;text-align:center;">目前還沒有恐龍化石，完成第一個靈感就會展示在這裡！</div>'
+            ? '<div class="empty-text" style="padding:18px 0;text-align:center;">尚無已完成項目</div>'
             : `<div class="fossil-list">${doneList
                 .map((item) => {
                   const dateStr = (item.done_at || item.updated_at || '').slice(0, 10);
@@ -715,9 +701,9 @@ function renderFossilModal(payload: GardenPayload): string {
                       ${renderFossilSvg(36)}
                       <div class="fossil-meta">
                         <div class="fossil-title">${esc(item.title)}</div>
-                        <div class="fossil-sub">${item.priority} · 完成於 ${esc(dateStr || '—')}</div>
+                        <div class="fossil-sub">${item.priority} · ${esc(dateStr || '—')}</div>
                       </div>
-                      <button class="mini-btn" data-reopen="${esc(item.id)}" title="復活回花園並給 +7 天">🥚 復活</button>
+                      <button class="mini-btn" data-reopen="${esc(item.id)}" title="還原並延期 7 天">還原</button>
                     </div>
                   `;
                 })
@@ -736,30 +722,29 @@ function renderTriageModal(payload: GardenPayload): string {
     <div id="triage-backdrop" class="modal-backdrop" data-close-modal="triage">
       <div class="modal-card">
         <div class="modal-head">
-          <h3>☄️ 過期靈感清理儀式（剩 ${expired.length} 隻）</h3>
+          <h3>已過期項目（${expired.length}）</h3>
           <button id="btn-close-triage" class="icon-btn">✕</button>
         </div>
         ${
           !current
             ? `
               <div class="triage-hero">
-                <div style="font-size:28px;">🌿</div>
-                <strong>所有過期恐龍都已處理完畢！</strong>
-                <button id="btn-finish-triage" class="btn-primary sm">回到花園</button>
+                <strong>已全部處理完畢</strong>
+                <button id="btn-finish-triage" class="btn-primary sm">返回</button>
               </div>
             `
             : `
               <div class="triage-hero">
                 ${renderDinoSvg(current.priority, current.outfit, true, 64)}
                 <strong>${esc(current.title)}</strong>
-                <div class="muted" style="font-size:12px;">${current.notes ? esc(current.notes) : '（無備註）'}</div>
+                ${current.notes ? `<div class="muted" style="font-size:12px;">${esc(current.notes)}</div>` : ''}
                 <div class="expiry-val urgent">${current.priority} · ${formatDaysLeft(current)}</div>
               </div>
               <div class="triage-actions">
-                <button id="btn-triage-ext" class="btn-outline" data-tid="${esc(current.id)}">⏳ 延期 +7 天復活</button>
-                <button id="btn-triage-demote" class="btn-outline" data-tid="${esc(current.id)}">⬇️ 降級並 +14 天</button>
-                <button id="btn-triage-done" class="btn-done" data-tid="${esc(current.id)}">🦴 送進化石館 (Done)</button>
-                <button id="btn-triage-skip" class="btn-outline" data-tid="${esc(current.id)}">略過這隻 →</button>
+                <button id="btn-triage-ext" class="btn-outline" data-tid="${esc(current.id)}">延期 +7 天</button>
+                <button id="btn-triage-demote" class="btn-outline" data-tid="${esc(current.id)}">降級 +14 天</button>
+                <button id="btn-triage-done" class="btn-done" data-tid="${esc(current.id)}">標記完成</button>
+                <button id="btn-triage-skip" class="btn-outline" data-tid="${esc(current.id)}">略過</button>
               </div>
             `
         }
@@ -770,7 +755,7 @@ function renderTriageModal(payload: GardenPayload): string {
 
 function render() {
   if (!state) {
-    root.innerHTML = `<div class="loading-box">🦖 正在喚醒 DinoGarden...</div>`;
+    root.innerHTML = `<div class="loading-box">載入中...</div>`;
     return;
   }
 
@@ -1000,7 +985,7 @@ function wireEvents() {
   });
 
   document.getElementById('btn-empty-egg')?.addEventListener('click', () => {
-    showToast('💬 請在對話框輸入 /dino-garden 來孵化新的靈感恐龍！');
+    showToast('在對話框輸入 /dino-garden 新增靈感');
   });
 
   document.querySelectorAll<HTMLElement>('[data-select]').forEach((el) => {
@@ -1070,7 +1055,7 @@ function wireEvents() {
       if (!selectedId) return;
       const days = Number(btn.dataset.extend || 7);
       await callServer('app_update_idea', { idea_id: selectedId, extend_days: days });
-      showToast(`⏳ 已延期 +${days} 天，恐龍轉身走回安全區！`);
+      showToast(`已延期 +${days} 天`);
     });
   });
 
