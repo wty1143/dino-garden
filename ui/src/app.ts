@@ -595,7 +595,12 @@ function renderInspector(payload: GardenPayload): string {
         <div class="insp-top-right">
           ${
             idea.source_conversation_id
-              ? `<button id="btn-open-parent" class="mini-btn" title="回到建立這隻恐龍的原對話">💬 原對話</button>`
+              ? `<button id="btn-open-parent" class="mini-btn" title="取得原對話連結並複製接續提示詞">💬 原對話</button>`
+              : ''
+          }
+          ${
+            (app.getHostCapabilities() as Record<string, unknown> | undefined)?.updateModelContext
+              ? `<button id="btn-attach-ctx" class="mini-btn" title="將靈感內容附加到目前對話輸入框（不自動送出）">📎 帶入輸入框</button>`
               : ''
           }
           <button id="btn-toggle-edit" class="mini-btn" title="編輯 (E)">${editingText ? '取消' : '編輯'}</button>
@@ -995,10 +1000,57 @@ function wireEvents() {
     }
   });
 
+  document.getElementById('btn-attach-ctx')?.addEventListener('click', async () => {
+    const idea = state?.ideas.find((i) => i.id === selectedId);
+    if (!idea) return;
+    const contextText = [
+      `[DinoGarden 靈感] ${idea.title} (${idea.priority})`,
+      idea.notes ? `備註：${idea.notes}` : '',
+      idea.tags && idea.tags.length > 0 ? `標籤：${idea.tags.map((t) => '#' + t).join(' ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    try {
+      await app.updateModelContext({
+        content: [
+          {
+            type: 'text',
+            text: contextText,
+            _meta: {
+              'com.google.antigravity/ui': {
+                label: `🦖 ${idea.title.slice(0, 24)}`,
+              },
+            },
+          } as any,
+        ],
+      });
+      showToast('已附加至輸入框（未送出，可補充後手動送出）');
+    } catch (err) {
+      showToast('附加失敗：' + String(err));
+    }
+  });
+
   document.getElementById('btn-open-parent')?.addEventListener('click', async () => {
     const idea = state?.ideas.find((i) => i.id === selectedId);
     const convId = idea?.source_conversation_id;
-    if (!convId) return;
+    if (!convId || !idea) return;
+
+    const draftPrompt = [
+      `繼續處理靈感「${idea.title}」(${idea.priority})：`,
+      idea.notes || '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    // Copy continuation prompt to clipboard so user can Cmd+V in parent conversation without auto-sending
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(draftPrompt);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+
     const caps = app.getHostCapabilities() as Record<string, unknown> | undefined;
     if (caps && caps.message) {
       try {
@@ -1011,18 +1063,13 @@ function wireEvents() {
             },
           ],
         });
-        showToast('已在對話視窗送出原對話連結');
+        showToast(copied ? '已送出原對話連結，並複製接續草稿（跳回後可貼上）' : '已在對話視窗送出原對話連結');
         return;
       } catch {
-        // Fallback to clipboard copy below
+        // Fallback below
       }
     }
-    try {
-      await navigator.clipboard.writeText(`conversation://${convId}`);
-      showToast(`已複製原對話連結：conversation://${convId.slice(0, 8)}…`);
-    } catch {
-      showToast(`原對話 ID：${convId}`);
-    }
+    showToast(copied ? `已複製接續草稿（原對話 ${convId.slice(0, 8)}…）` : `原對話 ID：${convId}`);
   });
 
   document.getElementById('btn-sync-sheet')?.addEventListener('click', handleSync);
