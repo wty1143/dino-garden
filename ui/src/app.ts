@@ -26,6 +26,7 @@ interface IdeaItem {
   status: 'active' | 'done';
   done_at: string | null;
   tags: string[];
+  source_conversation_id?: string;
   sheet_row: number | null;
   updated_at: string;
   days_left: number;
@@ -94,6 +95,7 @@ const app = new App({ name: 'DinoGarden', version: '0.4.0' }, {});
 let state: GardenPayload | null = null;
 let updateInfo: GardenPayload['update_info'] | null = null;
 let selectedId: string | null = null;
+let refreshing = false;
 let narrowMode: 'lanes' | 'quadrant' = 'quadrant';
 let showFossilModal = false;
 let showTriageModal = false;
@@ -340,24 +342,21 @@ function renderSheetButton(payload: GardenPayload): string {
   const { auth, sheet, sheet_ready } = payload;
   if (sheet_ready && sheet.spreadsheet_url) {
     return `
-      <div class="btn-group">
-        <button id="btn-open-sheet" class="pill-btn pill-success" title="開啟 Google Sheets">
-          📊 Sheet 已連結
-        </button>
-        <button id="btn-sync-sheet" class="icon-btn" title="雙向同步 Google Sheets">🔄</button>
-      </div>
+      <button id="btn-open-sheet" class="pill-btn pill-success" title="開啟 Google Sheets">
+        📊 Sheet
+      </button>
     `;
   }
   if (auth.authorized) {
     return `
-      <button id="btn-sync-sheet" class="pill-btn pill-warn" title="自動建立並連結 DinoGarden 試算表">
-        📊 建立專屬試算表
+      <button id="btn-sync-sheet" class="pill-btn pill-warn" title="建立試算表">
+        建立試算表
       </button>
     `;
   }
   return `
-    <button id="btn-auth-sheet" class="pill-btn pill-warn" title="必須先連結 Google Sheets">
-      🔐 連結 Google Sheets
+    <button id="btn-auth-sheet" class="pill-btn pill-warn" title="連結 Google Sheets">
+      連結 Google Sheets
     </button>
   `;
 }
@@ -593,7 +592,14 @@ function renderInspector(payload: GardenPayload): string {
     <div class="inspector-card">
       <div class="insp-top">
         <span class="insp-badge">${esc(idea.priority)} · ${esc(idea.id)}</span>
-        <button id="btn-toggle-edit" class="mini-btn" title="編輯 (E)">${editingText ? '取消' : '編輯'}</button>
+        <div class="insp-top-right">
+          ${
+            idea.source_conversation_id
+              ? `<button id="btn-open-parent" class="mini-btn" title="回到建立這隻恐龍的原對話">💬 原對話</button>`
+              : ''
+          }
+          <button id="btn-toggle-edit" class="mini-btn" title="編輯 (E)">${editingText ? '取消' : '編輯'}</button>
+        </div>
       </div>
 
       ${
@@ -795,6 +801,16 @@ function render() {
               : ''
           }
           <span id="update-slot"></span>
+          ${
+            state.sheet_ready
+              ? `<button id="btn-refresh-dinos" class="icon-btn refresh-btn ${refreshing ? 'is-spinning' : ''}" title="立即更新恐龍（重新載入並同步 Google Sheets）">
+                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                     <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                     <polyline points="21 3 21 9 15 9"/>
+                   </svg>
+                 </button>`
+              : ''
+          }
           ${renderSheetButton(state)}
         </div>
       </header>
@@ -965,6 +981,50 @@ function wireEvents() {
       showToast('同步失敗：' + (sr?.reason || '請先授權 Google Sheets'));
     }
   };
+  document.getElementById('btn-refresh-dinos')?.addEventListener('click', async () => {
+    if (refreshing) return;
+    refreshing = true;
+    document.getElementById('btn-refresh-dinos')?.classList.add('is-spinning');
+    try {
+      await callServer('app_get_state');
+      await callServer('app_sync_sheets');
+      showToast('已更新恐龍花園');
+    } finally {
+      refreshing = false;
+      document.getElementById('btn-refresh-dinos')?.classList.remove('is-spinning');
+    }
+  });
+
+  document.getElementById('btn-open-parent')?.addEventListener('click', async () => {
+    const idea = state?.ideas.find((i) => i.id === selectedId);
+    const convId = idea?.source_conversation_id;
+    if (!convId) return;
+    const caps = app.getHostCapabilities() as Record<string, unknown> | undefined;
+    if (caps && caps.message) {
+      try {
+        await app.sendMessage({
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: `請給我靈感「${idea.title}」的原對話連結：[前往原對話](conversation://${convId})`,
+            },
+          ],
+        });
+        showToast('已在對話視窗送出原對話連結');
+        return;
+      } catch {
+        // Fallback to clipboard copy below
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(`conversation://${convId}`);
+      showToast(`已複製原對話連結：conversation://${convId.slice(0, 8)}…`);
+    } catch {
+      showToast(`原對話 ID：${convId}`);
+    }
+  });
+
   document.getElementById('btn-sync-sheet')?.addEventListener('click', handleSync);
   document.getElementById('btn-gate-create-sheet')?.addEventListener('click', handleSync);
 

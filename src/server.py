@@ -157,6 +157,7 @@ def create_server(
     def draft_idea_card(
         drafts: list[dict[str, Any]],
         source_mode: str = "story",
+        source_conversation_id: str = "",
     ) -> CallToolResult:
         """在對話中顯示可手動微調的靈感預覽卡片（支援單筆或多筆勾選），讓使用者按「新增」或「取消」。"""
         if sync.has_service():
@@ -164,6 +165,7 @@ def create_server(
         normalized: list[dict[str, Any]] = []
         pool = list(VALID_OUTFITS)
         random.shuffle(pool)
+        default_conv = str(source_conversation_id or "").strip()
         for idx, raw in enumerate(drafts or []):
             if not isinstance(raw, dict):
                 continue
@@ -179,6 +181,7 @@ def create_server(
                 ttl = max(1.0, ttl)
             except (TypeError, ValueError):
                 ttl = 14.0
+            conv_id = str(raw.get("source_conversation_id") or default_conv).strip()
             normalized.append(
                 {
                     "title": title,
@@ -187,6 +190,7 @@ def create_server(
                     "ttl_days": int(ttl) if ttl % 1 == 0 else round(ttl, 1),
                     "outfit": normalize_outfit(chosen_outfit),
                     "tags": normalize_tags(raw.get("tags")),
+                    "source_conversation_id": conv_id,
                     "checked": True,
                 }
             )
@@ -245,6 +249,7 @@ def create_server(
         ttl_days: float = 14,
         outfit: str = "",
         tags: list[str] | None = None,
+        source_conversation_id: str = "",
     ) -> CallToolResult:
         """新增一筆靈感至 DinoGarden 並同步至 Google Sheets（必須先連結 Google Sheets）。"""
         ensured = _require_sheet()
@@ -273,6 +278,7 @@ def create_server(
             ttl_days=ttl_days,
             outfit=outfit or None,
             tags=tags,
+            source_conversation_id=source_conversation_id,
         )
         sync_res = _safe_upsert(idea["id"])
         payload = _build_payload(
@@ -517,6 +523,7 @@ def create_server(
                 ttl_days=ttl,
                 outfit=str(raw.get("outfit", "")).strip() or None,
                 tags=raw.get("tags"),
+                source_conversation_id=str(raw.get("source_conversation_id", "")).strip(),
             )
             sr = _safe_upsert(idea["id"])
             created.append(idea)

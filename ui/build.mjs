@@ -209,6 +209,13 @@ const html = `<!doctype html>
       align-items: center;
       justify-content: center;
     }
+    @keyframes spin360 {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .refresh-btn.is-spinning svg {
+      animation: spin360 0.75s linear infinite;
+    }
 
     .btn-primary {
       border: none;

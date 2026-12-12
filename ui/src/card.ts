@@ -17,6 +17,7 @@ interface DraftItem {
   ttl_days: number;
   outfit: OutfitKey;
   tags: string[];
+  source_conversation_id?: string;
   checked: boolean;
 }
 
@@ -369,6 +370,7 @@ function wireCardEvents() {
         ttl_days: Math.max(1, Number(d.ttl_days) || 14),
         outfit: d.outfit,
         tags: d.tags,
+        source_conversation_id: d.source_conversation_id || '',
       }));
     if (toCreate.length === 0) return;
 

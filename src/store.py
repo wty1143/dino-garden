@@ -240,6 +240,7 @@ class IdeaStore:
         ttl_days: float | None = None,
         outfit: str | None = None,
         tags: list[str] | str | None = None,
+        source_conversation_id: str = "",
         ref_now: datetime | None = None,
     ) -> dict[str, Any]:
         clean_title = (title or "").strip()
@@ -273,6 +274,7 @@ class IdeaStore:
             "status": "active",
             "done_at": None,
             "tags": normalize_tags(tags),
+            "source_conversation_id": str(source_conversation_id or "").strip(),
             "sheet_row": None,
             "updated_at": now_iso,
         }

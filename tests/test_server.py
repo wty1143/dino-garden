@@ -116,6 +116,7 @@ def test_mcp_server_tools_and_resource(tmp_path: Path):
                 "draft_idea_card",
                 {
                     "source_mode": "context",
+                    "source_conversation_id": "conv-parent-1234",
                     "drafts": [
                         {"title": "點子一", "priority": "P1", "ttl_days": 5},
                         {"title": "點子二", "notes": "從對話抓出的", "priority": "P2"},
@@ -126,6 +127,7 @@ def test_mcp_server_tools_and_resource(tmp_path: Path):
         assert draft_res["source_mode"] == "context"
         assert len(draft_res["drafts"]) == 2
         assert draft_res["drafts"][0]["outfit"] != ""
+        assert draft_res["drafts"][0]["source_conversation_id"] == "conv-parent-1234"
 
         batch_res = (
             await mcp.call_tool(
@@ -134,6 +136,7 @@ def test_mcp_server_tools_and_resource(tmp_path: Path):
             )
         ).structured_content
         assert len(batch_res["created_ideas"]) == 2
+        assert batch_res["created_ideas"][0]["source_conversation_id"] == "conv-parent-1234"
         assert batch_res["stats"]["active_count"] == 2
 
         # Verify built HTML resources load cleanly
