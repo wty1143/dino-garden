@@ -83,6 +83,15 @@ def normalize_outfit(outfit: str | None, fallback_index: int = 0) -> str:
     return VALID_OUTFITS[fallback_index % len(VALID_OUTFITS)]
 
 
+def normalize_url(url: str | None) -> str:
+    if not url:
+        return ""
+    clean = str(url).strip()
+    if clean.startswith("http://") or clean.startswith("https://"):
+        return clean
+    return ""
+
+
 def normalize_tags(tags: list[str] | str | None) -> list[str]:
     if not tags:
         return []
@@ -221,6 +230,32 @@ class IdeaStore:
         )
         return done_items[:limit]
 
+    def list_frozen_ideas(
+        self, ref_now: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        state = self.load_state()
+        ref = ref_now or now_dt()
+        thresh = float(state.get("urgent_threshold_days", 3))
+        frozen_items = [
+            self._enrich(idea, ref, thresh)
+            for idea in state["ideas"]
+            if idea.get("status") == "frozen"
+        ]
+        frozen_items.sort(
+            key=lambda x: str(x.get("updated_at") or ""),
+            reverse=True,
+        )
+        return frozen_items
+
+    def outfit_collection_counts(self) -> dict[str, int]:
+        state = self.load_state()
+        counts: dict[str, int] = {}
+        for idea in state["ideas"]:
+            if idea.get("status") == "done":
+                outfit = normalize_outfit(idea.get("outfit"))
+                counts[outfit] = counts.get(outfit, 0) + 1
+        return counts
+
     def get_idea(
         self, idea_id: str, ref_now: datetime | None = None
     ) -> dict[str, Any] | None:
@@ -241,6 +276,8 @@ class IdeaStore:
         outfit: str | None = None,
         tags: list[str] | str | None = None,
         source_conversation_id: str = "",
+        source_conversation_title: str = "",
+        url: str = "",
         ref_now: datetime | None = None,
     ) -> dict[str, Any]:
         clean_title = (title or "").strip()
@@ -275,6 +312,9 @@ class IdeaStore:
             "done_at": None,
             "tags": normalize_tags(tags),
             "source_conversation_id": str(source_conversation_id or "").strip(),
+            "source_conversation_title": str(source_conversation_title or "").strip(),
+            "url": normalize_url(url),
+            "frozen_days_left": None,
             "sheet_row": None,
             "updated_at": now_iso,
         }
@@ -295,6 +335,9 @@ class IdeaStore:
         notes: str | None = None,
         outfit: str | None = None,
         tags: list[str] | str | None = None,
+        url: str | None = None,
+        source_conversation_id: str | None = None,
+        source_conversation_title: str | None = None,
         ref_now: datetime | None = None,
     ) -> dict[str, Any] | None:
         state = self.load_state()
@@ -319,6 +362,12 @@ class IdeaStore:
             target["outfit"] = normalize_outfit(outfit)
         if tags is not None:
             target["tags"] = normalize_tags(tags)
+        if url is not None:
+            target["url"] = normalize_url(url)
+        if source_conversation_id is not None:
+            target["source_conversation_id"] = str(source_conversation_id).strip()
+        if source_conversation_title is not None:
+            target["source_conversation_title"] = str(source_conversation_title).strip()
 
         if expires_at is not None:
             parsed = parse_iso(expires_at)
@@ -389,6 +438,48 @@ class IdeaStore:
                 if was_done:
                     stats = state.setdefault("stats", {"total_done": 0})
                     stats["total_done"] = max(0, int(stats.get("total_done", 0)) - 1)
+                self.save_state(state)
+                return self._enrich(idea, ref, thresh)
+        return None
+
+    def freeze_idea(
+        self, idea_id: str, ref_now: datetime | None = None
+    ) -> dict[str, Any] | None:
+        """Pause an active idea in Icebox (freezes remaining days countdown)."""
+        state = self.load_state()
+        ref = ref_now or now_dt()
+        thresh = float(state.get("urgent_threshold_days", 3))
+        for idea in state["ideas"]:
+            if idea.get("id") == idea_id:
+                rem = max(1.0, round(compute_days_left(idea, ref), 2))
+                idea["status"] = "frozen"
+                idea["frozen_days_left"] = rem
+                idea["updated_at"] = ref.isoformat(timespec="seconds")
+                self.save_state(state)
+                return self._enrich(idea, ref, thresh)
+        return None
+
+    def thaw_idea(
+        self,
+        idea_id: str,
+        min_days: float = 7.0,
+        ref_now: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        """Restore a frozen idea back onto the active track with paused days intact."""
+        state = self.load_state()
+        ref = ref_now or now_dt()
+        thresh = float(state.get("urgent_threshold_days", 3))
+        for idea in state["ideas"]:
+            if idea.get("id") == idea_id:
+                saved = idea.get("frozen_days_left")
+                days = max(float(min_days), float(saved)) if saved is not None else float(min_days)
+                new_exp = ref + timedelta(days=days)
+                idea["status"] = "active"
+                idea["expires_at"] = new_exp.isoformat(timespec="seconds")
+                idea["frozen_days_left"] = None
+                if days > float(idea.get("ttl_days", 14)):
+                    idea["ttl_days"] = round(days, 2)
+                idea["updated_at"] = ref.isoformat(timespec="seconds")
                 self.save_state(state)
                 return self._enrich(idea, ref, thresh)
         return None

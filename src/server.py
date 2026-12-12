@@ -11,6 +11,11 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, Icon, TextContent
 
 from . import __version__
+from .conversation_bridge import (
+    create_and_pin_conversation,
+    has_conversation_api,
+    pin_conversation,
+)
 from .google_auth import get_auth_status, run_interactive_auth
 from .sheets_sync import SheetsSync
 from .store import (
@@ -21,6 +26,7 @@ from .store import (
     normalize_outfit,
     normalize_priority,
     normalize_tags,
+    normalize_url,
 )
 from .updater import apply_update, check_for_updates, get_short_head
 
@@ -64,6 +70,8 @@ def _build_payload(
     state = store.load_state()
     ideas = store.list_ideas(include_done=False)
     done_ideas = store.list_done_ideas(limit=50)
+    frozen_ideas = store.list_frozen_ideas()
+    collection = store.outfit_collection_counts()
     auth = get_auth_status(store.data_dir)
     connected = sync.has_service()
     if connected and not auth.get("authorized"):
@@ -82,15 +90,19 @@ def _build_payload(
         "default_ttl_days": state.get("default_ttl_days", 14),
         "urgent_threshold_days": state.get("urgent_threshold_days", 3),
         "sheet_ready": sheet_ready,
+        "can_launch_conversation": has_conversation_api(),
         "stats": {
             "active_count": len(ideas),
             "urgent_count": urgent_count,
             "expired_count": expired_count,
+            "frozen_count": len(frozen_ideas),
             "total_done": int(state.get("stats", {}).get("total_done", 0)),
         },
+        "collection": collection,
         "sheet": sheet,
         "auth": auth,
         "ideas": ideas,
+        "frozen_ideas": frozen_ideas,
         "done_ideas": done_ideas,
     }
     if extra:
@@ -158,6 +170,7 @@ def create_server(
         drafts: list[dict[str, Any]],
         source_mode: str = "story",
         source_conversation_id: str = "",
+        source_conversation_title: str = "",
     ) -> CallToolResult:
         """在對話中顯示可手動微調的靈感預覽卡片（支援單筆或多筆勾選），讓使用者按「新增」或「取消」。"""
         if sync.has_service():
@@ -166,6 +179,7 @@ def create_server(
         pool = list(VALID_OUTFITS)
         random.shuffle(pool)
         default_conv = str(source_conversation_id or "").strip()
+        default_conv_title = str(source_conversation_title or "").strip()
         for idx, raw in enumerate(drafts or []):
             if not isinstance(raw, dict):
                 continue
@@ -182,6 +196,7 @@ def create_server(
             except (TypeError, ValueError):
                 ttl = 14.0
             conv_id = str(raw.get("source_conversation_id") or default_conv).strip()
+            conv_title = str(raw.get("source_conversation_title") or default_conv_title).strip()
             normalized.append(
                 {
                     "title": title,
@@ -190,7 +205,9 @@ def create_server(
                     "ttl_days": int(ttl) if ttl % 1 == 0 else round(ttl, 1),
                     "outfit": normalize_outfit(chosen_outfit),
                     "tags": normalize_tags(raw.get("tags")),
+                    "url": normalize_url(raw.get("url")),
                     "source_conversation_id": conv_id,
+                    "source_conversation_title": conv_title,
                     "checked": True,
                 }
             )
@@ -249,7 +266,9 @@ def create_server(
         ttl_days: float = 14,
         outfit: str = "",
         tags: list[str] | None = None,
+        url: str = "",
         source_conversation_id: str = "",
+        source_conversation_title: str = "",
     ) -> CallToolResult:
         """新增一筆靈感至 DinoGarden 並同步至 Google Sheets（必須先連結 Google Sheets）。"""
         ensured = _require_sheet()
@@ -278,7 +297,9 @@ def create_server(
             ttl_days=ttl_days,
             outfit=outfit or None,
             tags=tags,
+            url=url,
             source_conversation_id=source_conversation_id,
+            source_conversation_title=source_conversation_title,
         )
         sync_res = _safe_upsert(idea["id"])
         payload = _build_payload(
@@ -326,8 +347,9 @@ def create_server(
         notes: str | None = None,
         outfit: str | None = None,
         tags: list[str] | None = None,
+        url: str | None = None,
     ) -> CallToolResult:
-        """修改既有靈感的優先級、期限、標題、備註、穿搭或標籤，並同步至 Google Sheets。"""
+        """修改既有靈感的優先級、期限、標題、備註、穿搭、標籤或參考連結，並同步至 Google Sheets。"""
         ensured = _require_sheet()
         if not ensured.get("synced"):
             payload = _build_payload(
@@ -346,6 +368,7 @@ def create_server(
             notes=notes,
             outfit=outfit,
             tags=tags,
+            url=url,
         )
         if updated is None:
             payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
@@ -415,6 +438,48 @@ def create_server(
         text = f"已將「{restored['title']}」從化石博物館復活回花園（剩 {restored['days_left']} 天）！"
         return CallToolResult(
             content=[TextContent(type="text", text=text)],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(title="讓 DinoGarden 靈感冬眠（暫停倒數）")
+    def freeze_idea(idea_id: str) -> CallToolResult:
+        """將靈感移入冷凍庫冬眠並暫停到期倒數，同步更新 Google Sheets 為 frozen。"""
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(store, sync, {"requires_sheet_setup": True, "sync_result": ensured})
+            return CallToolResult(
+                content=[TextContent(type="text", text="無法冬眠：請先開啟 DinoGarden 完成 Google Sheets 連結。")],
+                structuredContent=payload,
+            )
+        frozen = store.freeze_idea(idea_id)
+        if frozen is None:
+            payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
+            return CallToolResult(content=[TextContent(type="text", text=f"找不到靈感 ID：{idea_id}")], structuredContent=payload)
+        sync_res = _safe_upsert(idea_id)
+        payload = _build_payload(store, sync, {"sync_result": sync_res})
+        return CallToolResult(
+            content=[TextContent(type="text", text=f"已將「{frozen['title']}」放入冷凍庫冬眠（暫停倒數）。")],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(title="解凍 DinoGarden 冬眠靈感")
+    def thaw_idea(idea_id: str) -> CallToolResult:
+        """將冬眠中的靈感解凍回花園賽道，同步更新 Google Sheets 為 active。"""
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(store, sync, {"requires_sheet_setup": True, "sync_result": ensured})
+            return CallToolResult(
+                content=[TextContent(type="text", text="無法解凍：請先開啟 DinoGarden 完成 Google Sheets 連結。")],
+                structuredContent=payload,
+            )
+        thawed = store.thaw_idea(idea_id)
+        if thawed is None:
+            payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
+            return CallToolResult(content=[TextContent(type="text", text=f"找不到靈感 ID：{idea_id}")], structuredContent=payload)
+        sync_res = _safe_upsert(idea_id)
+        payload = _build_payload(store, sync, {"sync_result": sync_res, "selected_id": idea_id})
+        return CallToolResult(
+            content=[TextContent(type="text", text=f"已將「{thawed['title']}」解凍回花園（剩 {thawed['days_left']} 天）！")],
             structuredContent=payload,
         )
 
@@ -523,7 +588,9 @@ def create_server(
                 ttl_days=ttl,
                 outfit=str(raw.get("outfit", "")).strip() or None,
                 tags=raw.get("tags"),
+                url=str(raw.get("url", "")).strip(),
                 source_conversation_id=str(raw.get("source_conversation_id", "")).strip(),
+                source_conversation_title=str(raw.get("source_conversation_title", "")).strip(),
             )
             sr = _safe_upsert(idea["id"])
             created.append(idea)
@@ -554,6 +621,7 @@ def create_server(
         notes: str | None = None,
         outfit: str | None = None,
         tags: list[str] | None = None,
+        url: str | None = None,
     ) -> CallToolResult:
         ensured = _require_sheet()
         if not ensured.get("synced"):
@@ -577,6 +645,7 @@ def create_server(
             notes=notes,
             outfit=outfit,
             tags=tags,
+            url=url,
         )
         if updated is None:
             payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
@@ -651,6 +720,95 @@ def create_server(
         )
         return CallToolResult(
             content=[TextContent(type="text", text="Reopened")],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_freeze_idea(idea_id: str) -> CallToolResult:
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(store, sync, {"requires_sheet_setup": True, "sync_result": ensured})
+            return CallToolResult(content=[TextContent(type="text", text="Google Sheets setup required")], structuredContent=payload)
+        frozen = store.freeze_idea(idea_id)
+        if frozen is None:
+            payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
+            return CallToolResult(content=[TextContent(type="text", text="Not found")], structuredContent=payload)
+        sync_res = _safe_upsert(idea_id)
+        payload = _build_payload(store, sync, {"sync_result": sync_res})
+        return CallToolResult(content=[TextContent(type="text", text="Frozen")], structuredContent=payload)
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_thaw_idea(idea_id: str) -> CallToolResult:
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(store, sync, {"requires_sheet_setup": True, "sync_result": ensured})
+            return CallToolResult(content=[TextContent(type="text", text="Google Sheets setup required")], structuredContent=payload)
+        thawed = store.thaw_idea(idea_id)
+        if thawed is None:
+            payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
+            return CallToolResult(content=[TextContent(type="text", text="Not found")], structuredContent=payload)
+        sync_res = _safe_upsert(idea_id)
+        payload = _build_payload(store, sync, {"sync_result": sync_res, "selected_id": idea_id})
+        return CallToolResult(content=[TextContent(type="text", text="Thawed")], structuredContent=payload)
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_launch_idea(idea_id: str) -> CallToolResult:
+        """Create and pin a new Antigravity conversation to work on this dino idea."""
+        idea = store.get_idea(idea_id)
+        if idea is None:
+            payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
+            return CallToolResult(content=[TextContent(type="text", text="Not found")], structuredContent=payload)
+
+        prompt_parts = [
+            f"開始執行 DinoGarden 靈感「{idea['title']}」（{idea['priority']}）：",
+            idea.get("notes") or "",
+            f"參考連結：{idea['url']}" if idea.get("url") else "",
+            f"標籤：{', '.join('#' + t for t in idea.get('tags', []))}" if idea.get("tags") else "",
+            "請先幫我整理執行計畫或下一步行動。",
+        ]
+        prompt_text = "\n".join(p for p in prompt_parts if p)
+
+        launch_res = create_and_pin_conversation(
+            title=idea["title"],
+            prompt_text=prompt_text,
+            tags=idea.get("tags") or [],
+        )
+        if launch_res.get("ok") and launch_res.get("conversation_id"):
+            store.update_idea(
+                idea_id,
+                source_conversation_id=launch_res["conversation_id"],
+                source_conversation_title=idea["title"],
+            )
+            _safe_upsert(idea_id)
+        else:
+            launch_res["prompt_text"] = prompt_text
+
+        payload = _build_payload(store, sync, {"launch_result": launch_res, "selected_id": idea_id})
+        return CallToolResult(
+            content=[TextContent(type="text", text="Launched" if launch_res.get("ok") else launch_res.get("reason", "Fallback"))],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_bind_conversation(
+        idea_id: str, conversation_id: str, title: str = ""
+    ) -> CallToolResult:
+        """Bind a newly launched conversation to the idea and pin it if LS env is available."""
+        pin_res = pin_conversation(conversation_id)
+        updated = store.update_idea(
+            idea_id,
+            source_conversation_id=conversation_id,
+            source_conversation_title=title or None,
+        )
+        if updated:
+            _safe_upsert(idea_id)
+        payload = _build_payload(
+            store,
+            sync,
+            {"pin_result": pin_res, "selected_id": idea_id},
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text="Bound")],
             structuredContent=payload,
         )
 

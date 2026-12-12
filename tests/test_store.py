@@ -96,3 +96,39 @@ def test_palette_switching(tmp_path: Path):
     assert store.load_state()["palette"] == "pop"
     with pytest.raises(ValueError):
         store.set_palette("neon_invalid")
+
+
+def test_freeze_thaw_url_and_outfit_collection(tmp_path: Path):
+    store = IdeaStore(tmp_path)
+    ref = datetime(2026, 12, 13, 2, 0, 0, tzinfo=TZ)
+    idea = store.add_idea(
+        "冬眠與參考連結測試",
+        priority="P1",
+        ttl_days=10,
+        outfit="astro",
+        url="https://github.com/wty1143/dino-garden",
+        source_conversation_id="conv-abc",
+        source_conversation_title="DinoGarden 開發",
+        ref_now=ref,
+    )
+    assert idea["url"] == "https://github.com/wty1143/dino-garden"
+    assert idea["source_conversation_title"] == "DinoGarden 開發"
+
+    # Freeze pauses countdown at 10 days
+    frozen = store.freeze_idea(idea["id"], ref_now=ref)
+    assert frozen is not None
+    assert frozen["status"] == "frozen"
+    assert frozen["frozen_days_left"] == 10.0
+    assert store.list_ideas(include_done=False) == []
+    assert len(store.list_frozen_ideas()) == 1
+
+    # Thaw 20 days later restores >= 10 remaining days
+    thawed = store.thaw_idea(idea["id"], ref_now=ref + timedelta(days=20))
+    assert thawed is not None
+    assert thawed["status"] == "active"
+    assert thawed["days_left"] == 10.0
+    assert store.list_frozen_ideas() == []
+
+    # Complete and verify collection progress counts
+    store.mark_done(idea["id"], ref_now=ref + timedelta(days=21))
+    assert store.outfit_collection_counts() == {"astro": 1}

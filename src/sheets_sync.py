@@ -10,6 +10,7 @@ from .store import (
     normalize_outfit,
     normalize_priority,
     normalize_tags,
+    normalize_url,
     now_dt,
     parse_iso,
 )
@@ -36,6 +37,8 @@ HEADERS = [
     "tags",
     "updated_at",
     "source_conversation_id",
+    "source_conversation_title",
+    "url",
 ]
 
 _ROW_RANGE_RE = re.compile(r"!(?:[A-Z]+)(\d+):")
@@ -58,6 +61,8 @@ def idea_to_row(idea: dict[str, Any]) -> list[Any]:
         tags_str,
         str(idea.get("updated_at", "")),
         str(idea.get("source_conversation_id", "")),
+        str(idea.get("source_conversation_title", "")),
+        normalize_url(idea.get("url")),
     ]
 
 
@@ -74,7 +79,7 @@ def row_to_idea(row: list[Any], sheet_row: int) -> dict[str, Any] | None:
         ttl_val = 14
 
     status = str(padded[4]).strip().lower() or "active"
-    if status not in ("active", "done"):
+    if status not in ("active", "done", "frozen"):
         status = "active"
 
     return {
@@ -91,6 +96,8 @@ def row_to_idea(row: list[Any], sheet_row: int) -> dict[str, Any] | None:
         "tags": normalize_tags(str(padded[10])),
         "updated_at": str(padded[11]).strip() or str(padded[6]).strip(),
         "source_conversation_id": str(padded[12]).strip(),
+        "source_conversation_title": str(padded[13]).strip(),
+        "url": normalize_url(str(padded[14])),
         "sheet_row": sheet_row,
     }
 
@@ -161,7 +168,7 @@ class SheetsSync:
 
         svc.spreadsheets().values().update(
             spreadsheetId=sid,
-            range=f"{SHEET_TITLE}!A1:M1",
+            range=f"{SHEET_TITLE}!A1:O1",
             valueInputOption="USER_ENTERED",
             body={"values": [HEADERS]},
         ).execute()
@@ -256,7 +263,7 @@ class SheetsSync:
         if row_num is not None:
             svc.spreadsheets().values().update(
                 spreadsheetId=sid,
-                range=f"{tab}!A{row_num}:M{row_num}",
+                range=f"{tab}!A{row_num}:O{row_num}",
                 valueInputOption="USER_ENTERED",
                 body={"values": row_values},
             ).execute()
@@ -267,7 +274,7 @@ class SheetsSync:
                 .values()
                 .append(
                     spreadsheetId=sid,
-                    range=f"{tab}!A1:M1",
+                    range=f"{tab}!A1:O1",
                     valueInputOption="USER_ENTERED",
                     insertDataOption="INSERT_ROWS",
                     body={"values": row_values},
@@ -304,7 +311,7 @@ class SheetsSync:
         res = (
             svc.spreadsheets()
             .values()
-            .get(spreadsheetId=sid, range=f"{tab}!A2:M")
+            .get(spreadsheetId=sid, range=f"{tab}!A2:O")
             .execute()
         )
         raw_rows = res.get("values", [])
@@ -346,7 +353,7 @@ class SheetsSync:
                     row_num = r_idea["sheet_row"]
                     svc.spreadsheets().values().update(
                         spreadsheetId=sid,
-                        range=f"{tab}!A{row_num}:M{row_num}",
+                        range=f"{tab}!A{row_num}:O{row_num}",
                         valueInputOption="USER_ENTERED",
                         body={"values": [idea_to_row(l_idea)]},
                     ).execute()

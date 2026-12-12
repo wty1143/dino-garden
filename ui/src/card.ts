@@ -17,7 +17,9 @@ interface DraftItem {
   ttl_days: number;
   outfit: OutfitKey;
   tags: string[];
+  url?: string;
   source_conversation_id?: string;
+  source_conversation_title?: string;
   checked: boolean;
 }
 
@@ -121,7 +123,10 @@ function renderSingleForm(item: DraftItem): string {
           </div>
         </div>
 
-        <input class="field-input tags-in" data-field="tags" data-idx="0" value="${esc((item.tags || []).join(', '))}" placeholder="#標籤（逗號分隔，選填）" />
+        <div class="multi-sub-row">
+          <input class="field-input tags-in" data-field="tags" data-idx="0" value="${esc((item.tags || []).join(', '))}" placeholder="#標籤（逗號分隔，選填）" />
+          <input class="field-input" data-field="url" data-idx="0" value="${esc(item.url || '')}" placeholder="https:// 參考連結（選填）" />
+        </div>
       </div>
     </div>
   `;
@@ -341,6 +346,7 @@ function wireCardEvents() {
       if (field === 'title') item.title = el.value;
       else if (field === 'notes') item.notes = el.value;
       else if (field === 'tags') item.tags = parseTags(el.value);
+      else if (field === 'url') item.url = el.value.trim();
       else if (field === 'ttl_days') item.ttl_days = Math.max(1, Number(el.value) || 14);
 
       // Update confirm button enabled state in-place without losing input focus
@@ -370,7 +376,9 @@ function wireCardEvents() {
         ttl_days: Math.max(1, Number(d.ttl_days) || 14),
         outfit: d.outfit,
         tags: d.tags,
+        url: d.url || '',
         source_conversation_id: d.source_conversation_id || '',
+        source_conversation_title: d.source_conversation_title || '',
       }));
     if (toCreate.length === 0) return;
 

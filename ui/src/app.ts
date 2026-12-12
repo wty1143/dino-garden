@@ -23,10 +23,13 @@ interface IdeaItem {
   created_at: string;
   expires_at: string;
   ttl_days: number;
-  status: 'active' | 'done';
+  status: 'active' | 'done' | 'frozen';
   done_at: string | null;
   tags: string[];
+  url?: string;
+  frozen_days_left?: number | null;
   source_conversation_id?: string;
+  source_conversation_title?: string;
   sheet_row: number | null;
   updated_at: string;
   days_left: number;
@@ -42,13 +45,16 @@ interface GardenPayload {
   default_ttl_days: number;
   urgent_threshold_days: number;
   sheet_ready: boolean;
+  can_launch_conversation?: boolean;
   requires_sheet_setup?: boolean;
   stats: {
     active_count: number;
     urgent_count: number;
     expired_count: number;
+    frozen_count?: number;
     total_done: number;
   };
+  collection?: Record<string, number>;
   sheet: {
     spreadsheet_id: string;
     spreadsheet_url: string;
@@ -62,8 +68,17 @@ interface GardenPayload {
     token_path?: string;
   };
   ideas: IdeaItem[];
+  frozen_ideas?: IdeaItem[];
   done_ideas?: IdeaItem[];
   selected_id?: string;
+  launch_result?: {
+    ok?: boolean;
+    conversation_id?: string;
+    pinned?: boolean;
+    reason?: string;
+    prompt_text?: string;
+    error?: string;
+  };
   sync_result?: { synced?: boolean; reason?: string; spreadsheet_url?: string };
   auth_result?: { ok?: boolean; error?: string };
   update_info?: {
@@ -90,7 +105,7 @@ interface UndoAction {
   run: () => Promise<void>;
 }
 
-const app = new App({ name: 'DinoGarden', version: '0.4.0' }, {});
+const app = new App({ name: 'DinoGarden', version: '0.6.0' }, {});
 
 let state: GardenPayload | null = null;
 let updateInfo: GardenPayload['update_info'] | null = null;
@@ -98,6 +113,7 @@ let selectedId: string | null = null;
 let refreshing = false;
 let narrowMode: 'lanes' | 'quadrant' = 'quadrant';
 let showFossilModal = false;
+let showIceboxModal = false;
 let showTriageModal = false;
 let triageSkippedIds = new Set<string>();
 let editingText = false;
@@ -613,6 +629,11 @@ function renderInspector(payload: GardenPayload): string {
 
   const pct = Math.max(5, Math.min(100, (idea.days_left / Math.max(1, idea.ttl_days)) * 100));
   const barColor = idea.is_urgent ? 'var(--danger)' : idea.days_left <= 7 ? 'var(--warn)' : 'var(--ok)';
+  const caps = app.getHostCapabilities() as Record<string, unknown> | undefined;
+  const canLaunch = Boolean(payload.can_launch_conversation || caps?.message);
+  const convLabel = idea.source_conversation_title
+    ? idea.source_conversation_title.slice(0, 18) + (idea.source_conversation_title.length > 18 ? '…' : '')
+    : '原對話';
 
   return `
     <div class="inspector-card">
@@ -620,13 +641,8 @@ function renderInspector(payload: GardenPayload): string {
         <span class="insp-badge" title="${esc(idea.id)}">${esc(idea.priority)}</span>
         <div class="insp-top-right">
           ${
-            idea.source_conversation_id
-              ? `<button id="btn-open-parent" class="mini-btn" title="取得原對話連結並複製接續提示詞">💬 原對話</button>`
-              : ''
-          }
-          ${
-            (app.getHostCapabilities() as Record<string, unknown> | undefined)?.updateModelContext
-              ? `<button id="btn-attach-ctx" class="mini-btn" title="將靈感內容附加到目前對話輸入框（不自動送出）">📎 帶入輸入框</button>`
+            caps?.updateModelContext
+              ? `<button id="btn-attach-ctx" class="mini-btn" title="將靈感內容附加到目前對話輸入框（不自動送出）">📎 帶入</button>`
               : ''
           }
           <button id="btn-toggle-edit" class="mini-btn" title="編輯 (E)">${editingText ? '取消' : '編輯'}</button>
@@ -639,6 +655,7 @@ function renderInspector(payload: GardenPayload): string {
             <form id="edit-idea-form" class="edit-form">
               <input id="edit-title" class="text-input" value="${esc(idea.title)}" placeholder="標題" required />
               <textarea id="edit-notes" class="text-input" rows="2" placeholder="備註...">${esc(idea.notes)}</textarea>
+              <input id="edit-url" class="text-input" value="${esc(idea.url || '')}" placeholder="https:// 參考連結（選填）" />
               <input id="edit-tags" class="text-input" value="${esc((idea.tags || []).join(', '))}" placeholder="標籤（逗號分隔）" />
               <div class="edit-actions">
                 <button type="submit" class="btn-primary sm">儲存</button>
@@ -668,6 +685,24 @@ function renderInspector(payload: GardenPayload): string {
                 ${idea.notes ? `<p class="insp-notes">${esc(idea.notes)}</p>` : ''}
               </div>
             </div>
+            ${
+              idea.source_conversation_id || idea.url
+                ? `
+                  <div class="meta-links">
+                    ${
+                      idea.source_conversation_id
+                        ? `<button id="btn-open-parent" class="meta-link-btn" title="${esc(idea.source_conversation_title || idea.source_conversation_id)}">💬 ${esc(convLabel)}</button>`
+                        : ''
+                    }
+                    ${
+                      idea.url
+                        ? `<button id="btn-open-url" class="meta-link-btn" title="${esc(idea.url)}">🔗 參考連結</button>`
+                        : ''
+                    }
+                  </div>
+                `
+                : ''
+            }
             ${
               idea.tags && idea.tags.length > 0
                 ? `<div class="tag-row">${idea.tags.map((t) => `<span class="tag-pill">#${esc(t)}</span>`).join('')}</div>`
@@ -700,18 +735,26 @@ function renderInspector(payload: GardenPayload): string {
       </div>
 
       <div class="insp-section">
-        <div class="section-label">延期</div>
+        <div class="section-label">延期 / 冬眠</div>
         <div class="snooze-row">
           <button class="btn-outline" data-extend="3">+3 天</button>
           <button class="btn-outline" data-extend="7">+7 天</button>
           <button class="btn-outline" data-extend="30">+30 天</button>
+          <button id="btn-freeze" class="btn-outline" title="冬眠（暫停過期倒數並移至冷凍庫）">❄️</button>
           <button id="btn-demote" class="btn-outline" ${idea.priority === 'P3' ? 'disabled' : ''} title="降低重要度">↓</button>
         </div>
       </div>
 
-      <button id="btn-done" class="btn-done" ${busy ? 'disabled' : ''}>
-        ✓ 標記完成
-      </button>
+      <div class="footer-actions">
+        ${
+          canLaunch
+            ? `<button id="btn-launch" class="btn-launch" ${busy ? 'disabled' : ''} title="開啟新對話執行此靈感並自動釘選">🚀 開工</button>`
+            : ''
+        }
+        <button id="btn-done" class="btn-done" ${busy ? 'disabled' : ''}>
+          ✓ 標記完成
+        </button>
+      </div>
     </div>
   `;
 }
@@ -719,6 +762,9 @@ function renderInspector(payload: GardenPayload): string {
 function renderFossilModal(payload: GardenPayload): string {
   if (!showFossilModal) return '';
   const doneList = payload.done_ideas || [];
+  const col = payload.collection || {};
+  const collectedTypes = OUTFITS.filter((o) => (col[o.key] || 0) > 0).length;
+
   return `
     <div id="fossil-backdrop" class="modal-backdrop" data-close-modal="fossil">
       <div class="modal-card">
@@ -726,9 +772,28 @@ function renderFossilModal(payload: GardenPayload): string {
           <h3>已完成（${payload.stats.total_done}）</h3>
           <button id="btn-close-fossil" class="icon-btn">✕</button>
         </div>
+
+        <div class="collection-box">
+          <div class="collection-head">
+            <span>恐龍圖鑑</span>
+            <span class="collection-count">${collectedTypes} / ${OUTFITS.length}</span>
+          </div>
+          <div class="collection-grid">
+            ${OUTFITS.map((o) => {
+              const cnt = col[o.key] || 0;
+              return `
+                <div class="col-slot ${cnt > 0 ? 'unlocked' : 'locked'}" title="${esc(o.label)}${cnt > 0 ? `（已完成 ${cnt} 隻）` : '（尚未收集）'}">
+                  <span class="col-emoji">${o.emoji}</span>
+                  ${cnt > 1 ? `<span class="col-cnt">${cnt}</span>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
         ${
           doneList.length === 0
-            ? '<div class="empty-text" style="padding:18px 0;text-align:center;">尚無已完成項目</div>'
+            ? '<div class="empty-text" style="padding:14px 0;text-align:center;">尚無已完成項目</div>'
             : `<div class="fossil-list">${doneList
                 .map((item) => {
                   const dateStr = (item.done_at || item.updated_at || '').slice(0, 10);
@@ -740,6 +805,40 @@ function renderFossilModal(payload: GardenPayload): string {
                         <div class="fossil-sub">${item.priority} · ${esc(dateStr || '—')}</div>
                       </div>
                       <button class="mini-btn" data-reopen="${esc(item.id)}" title="還原並延期 7 天">還原</button>
+                    </div>
+                  `;
+                })
+                .join('')}</div>`
+        }
+      </div>
+    </div>
+  `;
+}
+
+function renderIceboxModal(payload: GardenPayload): string {
+  if (!showIceboxModal) return '';
+  const frozenList = payload.frozen_ideas || [];
+  return `
+    <div id="icebox-backdrop" class="modal-backdrop" data-close-modal="icebox">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3>❄️ 冬眠冷凍庫（${frozenList.length}）</h3>
+          <button id="btn-close-icebox" class="icon-btn">✕</button>
+        </div>
+        ${
+          frozenList.length === 0
+            ? '<div class="empty-text" style="padding:18px 0;text-align:center;">目前沒有冬眠中的恐龍</div>'
+            : `<div class="fossil-list">${frozenList
+                .map((item) => {
+                  const savedDays = item.frozen_days_left ?? item.ttl_days;
+                  return `
+                    <div class="fossil-item frozen-row">
+                      ${renderDinoSvg(item.priority, item.outfit, false, 36)}
+                      <div class="fossil-meta">
+                        <div class="fossil-title">${esc(item.title)}</div>
+                        <div class="fossil-sub">${item.priority} · 已暫停（保留 ${Number(savedDays).toFixed(1)} 天）</div>
+                      </div>
+                      <button class="mini-btn" data-thaw="${esc(item.id)}" title="解凍回花園">解凍</button>
                     </div>
                   `;
                 })
@@ -806,12 +905,17 @@ function render() {
         <div class="brand">
           <span class="brand-title">🦖 DinoGarden</span>
           <span id="busy-indicator" class="busy-dot" title="同步中"></span>
-          <button id="btn-open-fossils" class="scoreboard-btn" title="點擊開啟恐龍化石博物館（已完成歷史）">
+          <button id="btn-open-fossils" class="scoreboard-btn" title="已完成與恐龍圖鑑">
             <span class="muted">HI</span>
             <strong>${hiScore}</strong>
             <span class="sep">|</span>
             <span class="ok-txt">🦴 DONE ${doneStr}</span>
           </button>
+          ${
+            (state.stats.frozen_count || 0) > 0
+              ? `<button id="btn-open-icebox" class="pill-btn pill-ice" title="檢視冬眠冷凍庫">❄️ ${state.stats.frozen_count}</button>`
+              : ''
+          }
         </div>
 
         <div class="toolbar">
@@ -864,6 +968,7 @@ function render() {
 
       <div id="toast-pill" class="toast-pill"></div>
       ${renderFossilModal(state)}
+      ${renderIceboxModal(state)}
       ${renderTriageModal(state)}
     </div>
   `;
@@ -947,6 +1052,23 @@ function wireEvents() {
     });
   });
 
+  document.getElementById('btn-open-icebox')?.addEventListener('click', () => {
+    showIceboxModal = true;
+    render();
+  });
+  document.getElementById('btn-close-icebox')?.addEventListener('click', () => {
+    showIceboxModal = false;
+    render();
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-thaw]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.thaw!;
+      showIceboxModal = false;
+      await callServer('app_thaw_idea', { idea_id: id });
+      showToast('已解凍回花園');
+    });
+  });
+
   document.getElementById('btn-open-triage')?.addEventListener('click', () => {
     triageSkippedIds.clear();
     showTriageModal = true;
@@ -992,6 +1114,7 @@ function wireEvents() {
       if (e.target !== backdrop) return;
       const which = backdrop.dataset.closeModal;
       if (which === 'fossil') showFossilModal = false;
+      if (which === 'icebox') showIceboxModal = false;
       if (which === 'triage') showTriageModal = false;
       render();
     });
@@ -1147,15 +1270,78 @@ function wireEvents() {
     render();
   });
 
+  document.getElementById('btn-open-url')?.addEventListener('click', async () => {
+    const idea = state?.ideas.find((i) => i.id === selectedId);
+    if (idea?.url) await app.openLink({ url: idea.url });
+  });
+
+  document.getElementById('btn-freeze')?.addEventListener('click', async () => {
+    const idea = state?.ideas.find((i) => i.id === selectedId);
+    if (!idea || busy) return;
+    const targetId = idea.id;
+    await callServer('app_freeze_idea', { idea_id: targetId });
+    showToast(`❄️ 「${idea.title}」已進入冬眠（倒數暫停）`, {
+      label: '↩️ 解凍',
+      run: async () => {
+        await callServer('app_thaw_idea', { idea_id: targetId });
+        showToast('已解凍回花園');
+      },
+    });
+  });
+
+  document.getElementById('btn-launch')?.addEventListener('click', async () => {
+    const idea = state?.ideas.find((i) => i.id === selectedId);
+    if (!idea || busy) return;
+    showToast('🚀 正在開啟並釘選新對話...');
+    const res = await callServer('app_launch_idea', { idea_id: idea.id });
+    const lr = (res?.structuredContent as unknown as GardenPayload | undefined)?.launch_result;
+    if (lr?.ok && lr.conversation_id) {
+      showToast(lr.pinned ? `🚀 已建立並釘選「${idea.title}」` : `🚀 已建立「${idea.title}」`);
+      return;
+    }
+
+    // Fallback in Sidecar: start background conversation via MCP Apps SDK target="new"
+    const caps = app.getHostCapabilities() as Record<string, unknown> | undefined;
+    if (caps?.message) {
+      const promptText =
+        (lr?.prompt_text ||
+          `開始執行 DinoGarden 靈感「${idea.title}」（${idea.priority}）：\n${idea.notes || ''}`) +
+        '\n\n（系統提示：請順便使用 conversations skill 呼叫 UpdateConversation 將本對話設為 pinned: true。）';
+      try {
+        const msgRes = (await app.sendMessage({
+          role: 'user',
+          content: [{ type: 'text', text: promptText }],
+          _meta: { 'com.google.antigravity/message': { target: 'new' } },
+        } as any)) as any;
+        const newId =
+          msgRes?._meta?.['com.google.antigravity/message']?.conversationId || '';
+        if (newId) {
+          await callServer('app_bind_conversation', {
+            idea_id: idea.id,
+            conversation_id: newId,
+            title: idea.title,
+          });
+        }
+        showToast(`🚀 已為「${idea.title}」開啟新對話並請求釘選`);
+        return;
+      } catch (err) {
+        showToast('開工失敗：' + String(err));
+        return;
+      }
+    }
+    showToast('無法建立新對話：' + (lr?.error || lr?.reason || '請改從 Sidecar 開啟'));
+  });
+
   document.getElementById('edit-idea-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!selectedId) return;
     const title = (document.getElementById('edit-title') as HTMLInputElement).value.trim();
     const notes = (document.getElementById('edit-notes') as HTMLTextAreaElement).value.trim();
+    const url = (document.getElementById('edit-url') as HTMLInputElement).value.trim();
     const tags = parseTagsInput((document.getElementById('edit-tags') as HTMLInputElement).value || '');
     editingText = false;
-    await callServer('app_update_idea', { idea_id: selectedId, title, notes, tags });
-    showToast('✏️ 已更新並同步至 Google Sheets');
+    await callServer('app_update_idea', { idea_id: selectedId, title, notes, url, tags });
+    showToast('已儲存變更');
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-outfit]').forEach((btn) => {
@@ -1447,8 +1633,9 @@ function tick(ts: number) {
 // Global keyboard shortcuts (E, Esc, Arrow keys)
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (showFossilModal || showTriageModal || editingText) {
+    if (showFossilModal || showIceboxModal || showTriageModal || editingText) {
       showFossilModal = false;
+      showIceboxModal = false;
       showTriageModal = false;
       editingText = false;
       render();

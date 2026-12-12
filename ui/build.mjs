@@ -195,6 +195,7 @@ const html = `<!doctype html>
     .pill-btn.pill-success { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
     .pill-btn.pill-warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
     .pill-btn.pill-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 48%, transparent); }
+    .pill-btn.pill-ice { color: var(--q4-text); border-color: color-mix(in srgb, var(--q4-text) 42%, transparent); }
 
     .icon-btn {
       border: 1px solid var(--border);
@@ -841,6 +842,27 @@ const html = `<!doctype html>
     .insp-title { margin: 0; font-size: 14px; font-weight: 700; line-height: 1.35; word-break: break-word; }
     .insp-notes { margin: 4px 0 0; font-size: 12px; color: var(--muted); word-break: break-word; }
 
+    .meta-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .meta-link-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .meta-link-btn:hover { border-color: var(--accent); }
+
     .tag-row { display: flex; flex-wrap: wrap; gap: 5px; }
     .tag-pill {
       font-size: 12px;
@@ -894,7 +916,7 @@ const html = `<!doctype html>
     }
     .prio-btn.active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 
-    .snooze-row { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 6px; }
+    .snooze-row { display: grid; grid-template-columns: 1fr 1fr 1fr auto auto; gap: 6px; }
     .btn-outline {
       border: 1px solid var(--border);
       background: var(--surface);
@@ -906,6 +928,23 @@ const html = `<!doctype html>
       cursor: pointer;
     }
     .btn-outline:disabled { opacity: 0.45; cursor: not-allowed; }
+    .footer-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .footer-actions > * { flex: 1; }
+    .btn-launch {
+      border: 1px solid var(--accent);
+      background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+      color: var(--ink);
+      padding: 10px 10px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-launch:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 24%, var(--surface)); }
+    .btn-launch:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-done {
       border: none;
       background: var(--ok);
@@ -977,6 +1016,61 @@ const html = `<!doctype html>
       font-family: var(--mono);
       font-size: 12px;
       word-break: break-all;
+    }
+
+    /* Fossil Collection Grid & Icebox */
+    .collection-box {
+      background: var(--surface);
+      border: 1px solid var(--border-soft);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .collection-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .collection-count { font-family: var(--mono); color: var(--accent); }
+    .collection-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+    }
+    .col-slot {
+      position: relative;
+      height: 36px;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 17px;
+      background: var(--card);
+      border: 1px solid var(--border-soft);
+    }
+    .col-slot.locked {
+      opacity: 0.28;
+      filter: grayscale(1);
+    }
+    .col-slot.unlocked {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 14%, var(--card));
+    }
+    .col-cnt {
+      position: absolute;
+      right: 4px;
+      bottom: 1px;
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .frozen-row {
+      border-color: color-mix(in srgb, var(--q4-text) 35%, transparent);
     }
 
     /* Fossil Archive List */
