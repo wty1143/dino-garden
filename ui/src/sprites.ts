@@ -349,26 +349,57 @@ export function renderDinoEggSvg(size = 56): string {
 
 function cactusSvg(cls: string, width: number, height: number, color: string): string {
   return `
-    <svg class="scenery-cactus ${cls}" width="${width}" height="${height}" viewBox="0 0 18 22">
-      <ellipse cx="9" cy="20.5" rx="6.8" ry="1.4" fill="rgba(0,0,0,0.12)"/>
-      <rect x="7" y="3" width="4" height="17" rx="1.1" fill="${color}"/>
-      <rect x="2" y="8" width="3" height="6" rx="0.9" fill="${color}"/>
-      <rect x="3" y="12" width="5" height="2.4" rx="0.7" fill="${color}"/>
-      <rect x="13" y="6" width="3" height="7" rx="0.9" fill="${color}"/>
-      <rect x="10" y="11" width="5" height="2.4" rx="0.7" fill="${color}"/>
+    <svg class="scenery-cactus ${cls}" width="${width}" height="${height}" viewBox="0 0 18 24" shape-rendering="crispEdges">
+      <ellipse cx="9" cy="22.5" rx="7" ry="1.4" fill="rgba(0,0,0,0.16)"/>
+      <rect x="7" y="2" width="4" height="20" fill="${color}"/>
+      <rect x="8" y="1" width="2" height="1" fill="${color}"/>
+      <rect x="2" y="7" width="3" height="7" fill="${color}"/>
+      <rect x="3" y="6" width="1" height="1" fill="${color}"/>
+      <rect x="3" y="12" width="5" height="3" fill="${color}"/>
+      <rect x="13" y="5" width="3" height="8" fill="${color}"/>
+      <rect x="14" y="4" width="1" height="1" fill="${color}"/>
+      <rect x="10" y="11" width="5" height="3" fill="${color}"/>
+      <!-- Subtle highlight pixels -->
+      <rect x="8" y="3" width="1" height="14" fill="rgba(255,255,255,0.18)"/>
     </svg>
   `;
 }
 
 function tinyCactusSvg(cls: string, color: string): string {
   return `
-    <svg class="scenery-cactus ${cls}" width="20" height="26" viewBox="0 0 12 16">
-      <ellipse cx="6" cy="14.8" rx="4.5" ry="1" fill="rgba(0,0,0,0.1)"/>
-      <rect x="4.5" y="3" width="3" height="11.5" rx="0.9" fill="${color}"/>
-      <rect x="1.5" y="7" width="2" height="4" rx="0.7" fill="${color}"/>
-      <rect x="2.2" y="9.5" width="3.5" height="1.8" rx="0.6" fill="${color}"/>
-      <rect x="8.5" y="5.5" width="2" height="4.5" rx="0.7" fill="${color}"/>
-      <rect x="6.5" y="8.5" width="3" height="1.8" rx="0.6" fill="${color}"/>
+    <svg class="scenery-cactus ${cls}" width="34" height="44" viewBox="0 0 14 18" shape-rendering="crispEdges">
+      <ellipse cx="7" cy="16.8" rx="5" ry="1.1" fill="rgba(0,0,0,0.14)"/>
+      <rect x="5" y="2" width="4" height="14" fill="${color}"/>
+      <rect x="6" y="1" width="2" height="1" fill="${color}"/>
+      <rect x="1" y="7" width="3" height="5" fill="${color}"/>
+      <rect x="2" y="10" width="4" height="2" fill="${color}"/>
+      <rect x="10" y="5" width="3" height="6" fill="${color}"/>
+      <rect x="8" y="9" width="4" height="2" fill="${color}"/>
+      <rect x="6" y="3" width="1" height="10" fill="rgba(255,255,255,0.18)"/>
+    </svg>
+  `;
+}
+
+function finishFlagSvg(cls: string): string {
+  return `
+    <svg class="finish-flag ${cls}" width="30" height="38" viewBox="0 0 18 24" shape-rendering="crispEdges">
+      <ellipse cx="4" cy="22.5" rx="3.5" ry="1" fill="rgba(0,0,0,0.18)"/>
+      <!-- Pole -->
+      <rect x="3" y="2" width="2" height="20" fill="#c77368"/>
+      <rect x="2.5" y="1" width="3" height="2" fill="#e2bd6b"/>
+      <!-- Pixel Checkered Flag Banner -->
+      <rect x="5" y="3" width="3" height="3" fill="#f3f0e8"/>
+      <rect x="8" y="3" width="3" height="3" fill="#2c3035"/>
+      <rect x="11" y="3" width="3" height="3" fill="#f3f0e8"/>
+      <rect x="14" y="3" width="3" height="3" fill="#2c3035"/>
+      <rect x="5" y="6" width="3" height="3" fill="#2c3035"/>
+      <rect x="8" y="6" width="3" height="3" fill="#f3f0e8"/>
+      <rect x="11" y="6" width="3" height="3" fill="#2c3035"/>
+      <rect x="14" y="6" width="3" height="3" fill="#f3f0e8"/>
+      <rect x="5" y="9" width="3" height="3" fill="#f3f0e8"/>
+      <rect x="8" y="9" width="3" height="3" fill="#2c3035"/>
+      <rect x="11" y="9" width="3" height="3" fill="#f3f0e8"/>
+      <rect x="14" y="9" width="3" height="3" fill="#2c3035"/>
     </svg>
   `;
 }
@@ -380,7 +411,7 @@ export function renderDioramaScenery(expiredCount = 0): string {
 
   const skyMood = isNight
     ? `
-      <svg class="sky-moon" width="22" height="22" viewBox="0 0 16 16" shape-rendering="crispEdges">
+      <svg class="sky-moon" width="26" height="26" viewBox="0 0 16 16" shape-rendering="crispEdges">
         <rect x="6" y="2" width="4" height="2" fill="#e2bd6b"/>
         <rect x="4" y="4" width="4" height="8" fill="#e2bd6b"/>
         <rect x="6" y="12" width="4" height="2" fill="#e2bd6b"/>
@@ -394,7 +425,7 @@ export function renderDioramaScenery(expiredCount = 0): string {
     expiredCount > 0
       ? `<div class="sky-meteor" title="有過期靈感流星！">☄️</div>`
       : `
-        <svg class="garden-flower" width="16" height="16" viewBox="0 0 12 12" shape-rendering="crispEdges">
+        <svg class="garden-flower" width="22" height="22" viewBox="0 0 12 12" shape-rendering="crispEdges">
           <rect x="5" y="6" width="2" height="5" fill="${cactusA}"/>
           <rect x="4" y="3" width="4" height="4" fill="#e2bd6b"/>
           <rect x="5" y="4" width="2" height="2" fill="#c77368"/>
@@ -402,17 +433,20 @@ export function renderDioramaScenery(expiredCount = 0): string {
       `;
 
   return `
-    <!-- Right-side Deadline Danger Strip -->
+    <!-- Right-side Deadline Danger Strip + Vertical Checkered Finish Line -->
     <div class="finish-danger-strip"></div>
+    <div class="finish-checker-line" title="到期終點線"></div>
+    ${finishFlagSvg('finish-flag-mid')}
+    ${finishFlagSvg('finish-flag-bot')}
 
     <!-- Soft Pixel Clouds & Day/Night Sky Mood -->
     ${skyMood}
     ${healthMood}
-    <svg class="scenery-cloud scenery-cloud-a" width="52" height="20" viewBox="0 0 26 10">
+    <svg class="scenery-cloud scenery-cloud-a" width="60" height="22" viewBox="0 0 26 10">
       <rect x="6" y="2" width="12" height="3" rx="1" fill="currentColor"/>
       <rect x="2" y="4" width="22" height="4" rx="1.5" fill="currentColor"/>
     </svg>
-    <svg class="scenery-cloud scenery-cloud-b" width="40" height="15" viewBox="0 0 26 10">
+    <svg class="scenery-cloud scenery-cloud-b" width="48" height="18" viewBox="0 0 26 10">
       <rect x="6" y="2" width="12" height="3" rx="1" fill="currentColor"/>
       <rect x="2" y="4" width="22" height="4" rx="1.5" fill="currentColor"/>
     </svg>
@@ -421,20 +455,19 @@ export function renderDioramaScenery(expiredCount = 0): string {
     <div class="x-race-lane">
       <div class="x-race-dashes"></div>
       <div class="x-race-pebbles"></div>
-      <span class="x-race-flag" title="期限終點線">🏁</span>
     </div>
 
-    <!-- Cacti sitting along the mid racing track -->
+    <!-- Larger Pixel Cacti sitting along the mid racing track -->
     ${tinyCactusSvg('cactus-mid-1', cactusB)}
-    ${cactusSvg('cactus-mid-2', 24, 30, cactusA)}
+    ${cactusSvg('cactus-mid-2', 42, 54, cactusA)}
     ${tinyCactusSvg('cactus-mid-3', cactusUrgent)}
 
-    <!-- Rich Morandi Cacti along bottom horizon -->
-    ${cactusSvg('cactus-bot-1', 32, 40, cactusA)}
+    <!-- Rich Larger Morandi Pixel Cacti along bottom horizon -->
+    ${cactusSvg('cactus-bot-1', 50, 64, cactusA)}
     ${tinyCactusSvg('cactus-bot-2', cactusB)}
-    ${cactusSvg('cactus-bot-3', 28, 35, cactusB)}
+    ${cactusSvg('cactus-bot-3', 46, 58, cactusB)}
     ${tinyCactusSvg('cactus-bot-4', cactusA)}
-    ${cactusSvg('cactus-bot-5', 26, 33, cactusUrgent)}
+    ${cactusSvg('cactus-bot-5', 44, 56, cactusUrgent)}
 
     <!-- Bottom Desert Horizon Racing Track -->
     <div class="diorama-track"></div>

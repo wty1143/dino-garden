@@ -360,26 +360,52 @@ const html = `<!doctype html>
       top: 0;
       bottom: 0;
       right: 0;
-      width: 44px;
-      background: linear-gradient(90deg, transparent, rgba(199, 115, 104, 0.16));
+      width: 68px;
+      background: linear-gradient(90deg, transparent, rgba(199, 115, 104, 0.22));
     }
-    .sky-moon { position: absolute; top: 38px; right: 44%; opacity: 0.55; }
-    .sky-meteor { position: absolute; top: 44px; right: 12%; font-size: 14px; opacity: 0.45; }
-    .garden-flower { position: absolute; bottom: 13px; left: 16%; opacity: 0.7; }
+    .finish-checker-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      right: 16px;
+      width: 10px;
+      opacity: 0.42;
+      background-image: conic-gradient(
+        rgba(243, 240, 232, 0.9) 90deg,
+        rgba(44, 48, 53, 0.85) 90deg 180deg,
+        rgba(243, 240, 232, 0.9) 180deg 270deg,
+        rgba(44, 48, 53, 0.85) 270deg
+      );
+      background-size: 10px 10px;
+      border-left: 1px solid rgba(199, 115, 104, 0.4);
+      border-right: 1px solid rgba(199, 115, 104, 0.4);
+    }
+    .finish-flag {
+      position: absolute;
+      right: 2px;
+      z-index: 2;
+      opacity: 0.92;
+    }
+    .finish-flag-mid { bottom: calc(50% - 2px); }
+    .finish-flag-bot { bottom: 11px; }
 
-    .scenery-cloud { position: absolute; color: var(--ink); opacity: 0.14; }
+    .sky-moon { position: absolute; top: 38px; right: 44%; opacity: 0.6; }
+    .sky-meteor { position: absolute; top: 44px; right: 12%; font-size: 15px; opacity: 0.5; }
+    .garden-flower { position: absolute; bottom: 13px; left: 16%; opacity: 0.78; }
+
+    .scenery-cloud { position: absolute; color: var(--ink); opacity: 0.16; }
     .scenery-cloud-a { top: 42px; left: 12%; }
     .scenery-cloud-b { top: 56px; right: 16%; }
 
-    .scenery-cactus { position: absolute; opacity: 0.55; }
-    .cactus-mid-1 { bottom: calc(50% + 1px); left: 19%; }
-    .cactus-mid-2 { bottom: calc(50% + 1px); left: 46%; }
-    .cactus-mid-3 { bottom: calc(50% + 1px); right: 15%; }
-    .cactus-bot-1 { bottom: 13px; left: 5%; }
-    .cactus-bot-2 { bottom: 13px; left: 28%; }
-    .cactus-bot-3 { bottom: 13px; left: 52%; }
-    .cactus-bot-4 { bottom: 13px; right: 24%; }
-    .cactus-bot-5 { bottom: 13px; right: 5%; }
+    .scenery-cactus { position: absolute; opacity: 0.74; }
+    .cactus-mid-1 { bottom: calc(50% - 1px); left: 17%; }
+    .cactus-mid-2 { bottom: calc(50% - 1px); left: 45%; }
+    .cactus-mid-3 { bottom: calc(50% - 1px); right: 16%; }
+    .cactus-bot-1 { bottom: 11px; left: 4%; }
+    .cactus-bot-2 { bottom: 11px; left: 26%; }
+    .cactus-bot-3 { bottom: 11px; left: 52%; }
+    .cactus-bot-4 { bottom: 11px; right: 24%; }
+    .cactus-bot-5 { bottom: 11px; right: 7%; }
 
     @keyframes scrollTrack {
       from { background-position: 0 0; }
