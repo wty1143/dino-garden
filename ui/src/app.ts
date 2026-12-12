@@ -6,8 +6,10 @@ import {
 import {
   MORANDI_THEME,
   OUTFITS,
+  renderDinoEggSvg,
   renderDinoSvg,
   renderDioramaScenery,
+  renderFossilSvg,
   type OutfitKey,
   type PriorityKey,
 } from './sprites';
@@ -34,6 +36,7 @@ interface IdeaItem {
 
 interface GardenPayload {
   version: string;
+  git_commit?: string;
   palette: 'morandi';
   default_ttl_days: number;
   urgent_threshold_days: number;
@@ -55,8 +58,10 @@ interface GardenPayload {
     has_client_credentials: boolean;
     authorized: boolean;
     client_credentials_path: string | null;
+    token_path?: string;
   };
   ideas: IdeaItem[];
+  done_ideas?: IdeaItem[];
   selected_id?: string;
   sync_result?: { synced?: boolean; reason?: string; spreadsheet_url?: string };
   auth_result?: { ok?: boolean; error?: string };
@@ -75,20 +80,34 @@ interface PhysPos {
   y: number;
   vx: number;
   vy: number;
+  facingLeft: boolean;
   dragging: boolean;
 }
 
-const app = new App({ name: 'DinoGarden', version: '0.2.0' }, {});
+interface UndoAction {
+  label: string;
+  run: () => Promise<void>;
+}
+
+const app = new App({ name: 'DinoGarden', version: '0.3.0' }, {});
 
 let state: GardenPayload | null = null;
 let updateInfo: GardenPayload['update_info'] | null = null;
 let selectedId: string | null = null;
 let narrowMode: 'lanes' | 'quadrant' = 'quadrant';
 let showAddModal = false;
+let showFossilModal = false;
+let showTriageModal = false;
+let triageSkippedIds = new Set<string>();
 let editingText = false;
+let filterMode: 'all' | 'urgent' | 'expired' | string = 'all';
+let searchQuery = '';
 let busy = false;
 let toastMsg = '';
+let toastUndo: UndoAction | null = null;
 let toastTimer: number | null = null;
+let lastNarrowState = window.innerWidth < 520;
+let resizeTimer: number | null = null;
 let frameTick = 0;
 let lastSwap = 0;
 
@@ -103,23 +122,63 @@ function esc(s: unknown): string {
     .replace(/"/g, '&quot;');
 }
 
-function showToast(msg: string) {
+function isNarrow(): boolean {
+  return window.innerWidth < 520;
+}
+
+function showToast(msg: string, undo?: UndoAction) {
   toastMsg = msg;
-  const el = document.getElementById('toast-pill');
-  if (el) {
-    el.textContent = msg;
-    el.classList.add('visible');
-  }
+  toastUndo = undo ?? null;
+  renderToastInPlace();
   if (toastTimer) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toastMsg = '';
-    const t = document.getElementById('toast-pill');
-    if (t) t.classList.remove('visible');
-  }, 3200);
+    toastUndo = null;
+    renderToastInPlace();
+  }, undo ? 5500 : 3200);
 }
 
-function isNarrow(): boolean {
-  return window.innerWidth < 520;
+function renderToastInPlace() {
+  const el = document.getElementById('toast-pill');
+  if (!el) return;
+  if (!toastMsg) {
+    el.classList.remove('visible');
+    return;
+  }
+  el.innerHTML = `
+    <span>${esc(toastMsg)}</span>
+    ${toastUndo ? `<button id="btn-toast-undo" class="toast-undo-btn">${esc(toastUndo.label)}</button>` : ''}
+  `;
+  el.classList.add('visible');
+  document.getElementById('btn-toast-undo')?.addEventListener('click', async () => {
+    const action = toastUndo;
+    toastMsg = '';
+    toastUndo = null;
+    renderToastInPlace();
+    if (action) await action.run();
+  });
+}
+
+function parseTagsInput(raw: string): string[] {
+  return raw
+    .split(/[,，\s#]+/)
+    .map((t) => t.trim())
+    .filter((t, idx, arr) => t.length > 0 && arr.indexOf(t) === idx);
+}
+
+function matchesFilter(idea: IdeaItem): boolean {
+  if (filterMode === 'urgent' && !idea.is_urgent) return false;
+  if (filterMode === 'expired' && !idea.is_expired) return false;
+  if (filterMode.startsWith('tag:')) {
+    const tag = filterMode.slice(4);
+    if (!(idea.tags || []).includes(tag)) return false;
+  }
+  const q = searchQuery.trim().toLowerCase();
+  if (q) {
+    const hay = `${idea.title} ${idea.notes} ${(idea.tags || []).join(' ')} ${idea.priority}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
 }
 
 function targetRange(idea: IdeaItem): { baseX: number; yMin: number; yMax: number } {
@@ -135,10 +194,10 @@ function targetRange(idea: IdeaItem): { baseX: number; yMin: number; yMax: numbe
     baseX = 11 + ratio * 33;
   }
   const yBands: Record<PriorityKey, [number, number]> = {
-    P0: [15, 24],
-    P1: [32, 42],
+    P0: [15, 25],
+    P1: [32, 43],
     P2: [58, 70],
-    P3: [77, 86],
+    P3: [77, 87],
   };
   const [yMin, yMax] = yBands[idea.priority] || [50, 60];
   return { baseX, yMin, yMax };
@@ -153,10 +212,11 @@ function syncPhysicsWithIdeas(ideas: IdeaItem[]) {
     if (!phys.has(idea.id)) {
       const { baseX, yMin, yMax } = targetRange(idea);
       phys.set(idea.id, {
-        x: baseX + (Math.random() - 0.5) * 4,
+        x: Math.max(8, Math.min(92, baseX + (Math.random() - 0.5) * 8)),
         y: yMin + Math.random() * (yMax - yMin),
         vx: (Math.random() - 0.5) * 0.04,
         vy: (Math.random() - 0.5) * 0.03,
+        facingLeft: false,
         dragging: false,
       });
     }
@@ -181,6 +241,32 @@ function formatDaysLeft(idea: IdeaItem): string {
     return `🔥 剩 ${idea.days_left.toFixed(1)} 天`;
   }
   return `剩 ${idea.days_left.toFixed(1)} 天`;
+}
+
+function spawnConfetti(xPct: number, yPct: number) {
+  const canvas = document.getElementById('quadrant-canvas');
+  if (!canvas) return;
+  const colors = ['#c77368', '#83a08d', '#e2bd6b', '#7ea8be', '#9e8fb2'];
+  for (let i = 0; i < 8; i++) {
+    const bit = document.createElement('div');
+    bit.className = 'confetti-bit';
+    bit.style.left = `${xPct}%`;
+    bit.style.top = `${yPct}%`;
+    bit.style.background = colors[i % colors.length];
+    const angle = (Math.PI * 2 * i) / 8 + (Math.random() - 0.5) * 0.4;
+    const dist = 28 + Math.random() * 26;
+    bit.style.setProperty('--dx', `${Math.cos(angle) * dist}px`);
+    bit.style.setProperty('--dy', `${Math.sin(angle) * dist - 18}px`);
+    canvas.appendChild(bit);
+    window.setTimeout(() => bit.remove(), 600);
+  }
+}
+
+function bumpScoreboard() {
+  const sb = document.getElementById('btn-open-fossils');
+  if (!sb) return;
+  sb.classList.add('bump');
+  window.setTimeout(() => sb.classList.remove('bump'), 220);
 }
 
 async function callServer(name: string, args: Record<string, unknown> = {}) {
@@ -221,6 +307,34 @@ function applyServerPayload(payload: GardenPayload) {
 function renderStatusBar() {
   const pill = document.getElementById('busy-indicator');
   if (pill) pill.style.opacity = busy ? '1' : '0';
+  const doneBtn = document.getElementById('btn-done') as HTMLButtonElement | null;
+  if (doneBtn) doneBtn.disabled = busy;
+}
+
+function injectUpdateButtonInPlace() {
+  const slot = document.getElementById('update-slot');
+  if (!slot) return;
+  if (updateInfo?.update_available) {
+    slot.innerHTML = `
+      <button id="btn-apply-update" class="pill-btn pill-warn" title="${esc(updateInfo.latest_message || 'GitHub 有新版本')}">
+        ⬆️ 更新 (+${updateInfo.behind_count || 1})
+      </button>
+    `;
+    document.getElementById('btn-apply-update')?.addEventListener('click', handleApplyUpdate);
+  } else {
+    slot.innerHTML = '';
+  }
+}
+
+async function handleApplyUpdate() {
+  showToast('正在從 GitHub 拉取最新版本...');
+  const res = await callServer('app_apply_update');
+  const ur = (res?.structuredContent as unknown as GardenPayload | undefined)?.update_result;
+  if (ur?.ok) {
+    showToast('✅ ' + (ur.message || '更新完成！'));
+  } else if (ur?.error) {
+    showToast('⚠️ ' + ur.error);
+  }
 }
 
 function renderSheetButton(payload: GardenPayload): string {
@@ -249,8 +363,48 @@ function renderSheetButton(payload: GardenPayload): string {
   `;
 }
 
+function renderFilterBar(payload: GardenPayload): string {
+  if (!payload.sheet_ready || payload.ideas.length === 0) return '';
+  const tagCounts = new Map<string, number>();
+  for (const idea of payload.ideas) {
+    for (const tag of idea.tags || []) {
+      tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
+    }
+  }
+  const topTags = [...tagCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([t]) => t);
+
+  return `
+    <div class="filter-bar">
+      <div class="filter-chips">
+        <button class="chip-btn ${filterMode === 'all' ? 'active' : ''}" data-filter="all">全部 (${payload.ideas.length})</button>
+        <button class="chip-btn ${filterMode === 'urgent' ? 'active' : ''}" data-filter="urgent">🔥 緊急 (${payload.stats.urgent_count})</button>
+        ${
+          payload.stats.expired_count > 0
+            ? `<button class="chip-btn ${filterMode === 'expired' ? 'active' : ''}" data-filter="expired">☄️ 已過期 (${payload.stats.expired_count})</button>`
+            : ''
+        }
+        ${topTags
+          .map(
+            (t) => `
+              <button class="chip-btn ${filterMode === `tag:${t}` ? 'active' : ''}" data-filter="tag:${esc(t)}">#${esc(t)}</button>
+            `,
+          )
+          .join('')}
+      </div>
+      <input id="search-input" class="search-input" type="search" value="${esc(searchQuery)}" placeholder="🔍 搜尋靈感或 #標籤..." />
+    </div>
+  `;
+}
+
 function renderOnboardingGate(payload: GardenPayload): string {
   const { auth } = payload;
+  const fallbackSecretPath = (auth.token_path ?? '~/.gemini/antigravity/plugin_data/dino-garden/token.json').replace(
+    /token\.json$/,
+    'client_secret.json',
+  );
   return `
     <div class="onboarding-card">
       <div class="onboard-scene">
@@ -286,7 +440,7 @@ function renderOnboardingGate(payload: GardenPayload): string {
                 <div class="cred-title">尚未偵測到 Google OAuth 憑證</div>
                 <p>若你是從他人分享取得此 Plugin，請將 Google Cloud Desktop OAuth 憑證放至以下任一路徑：</p>
                 <code class="path-box">~/.config/gspread/credentials.json</code>
-                <code class="path-box">${esc(auth.token_path.replace(/token\.json$/, 'client_secret.json'))}</code>
+                <code class="path-box">${esc(fallbackSecretPath)}</code>
                 <button id="btn-gate-recheck" class="btn-outline">↻ 放好了，重新檢查憑證</button>
               </div>
             `
@@ -306,7 +460,17 @@ function renderQuadrantCanvas(payload: GardenPayload): string {
         <span>快過期（≤ ${payload.urgent_threshold_days} 天）→</span>
       </div>
       <div id="quadrant-canvas" class="quadrant-canvas ${compact ? 'is-compact' : ''}">
-        <div class="scenery-layer">${renderDioramaScenery()}</div>
+        <div class="scenery-layer">${renderDioramaScenery(payload.stats.expired_count)}</div>
+        <div class="drag-guides">
+          <div class="guide-line" style="top:25%"></div>
+          <span class="guide-label" style="top:13%">P0</span>
+          <span class="guide-label" style="top:37%">P1</span>
+          <div class="guide-line" style="top:75%"></div>
+          <span class="guide-label" style="top:63%">P2</span>
+          <span class="guide-label" style="top:87%">P3</span>
+        </div>
+        <div id="drag-preview-pill" class="drag-preview-pill"></div>
+
         <div class="quad-grid">
           ${(['Q2', 'Q1', 'Q4', 'Q3'] as const)
             .map((q) => {
@@ -320,7 +484,7 @@ function renderQuadrantCanvas(payload: GardenPayload): string {
                       ? 'P2–P3 · 不急'
                       : 'P2–P3 · 急';
               return `
-                <div class="quad-zone quad-${q}" style="background:${cfg.bg}">
+                <div class="quad-zone quad-${q}" data-quad="${q}" style="background:${cfg.bg}">
                   <div class="quad-head">
                     <span class="quad-pill" style="background:${cfg.pillBg};color:${cfg.pillText}">
                       ${esc(compact ? cfg.shortName : cfg.name)}
@@ -333,22 +497,35 @@ function renderQuadrantCanvas(payload: GardenPayload): string {
             .join('')}
         </div>
         <div class="axis-left">重要度 (P3 → P0) ↑</div>
+
+        ${
+          payload.ideas.length === 0
+            ? `
+              <button id="btn-empty-egg" class="empty-egg-btn" title="點擊孵化第一隻恐龍">
+                <div class="egg-wobble">${renderDinoEggSvg(54)}</div>
+                <span class="egg-caption">花園空空的，點這顆恐龍蛋孵化第一個靈感！</span>
+              </button>
+            `
+            : ''
+        }
+
         <div id="creature-layer" class="creature-layer">
           ${payload.ideas
             .map((idea) => {
-              const p = phys.get(idea.id) || { x: 50, y: 50 };
+              const p = phys.get(idea.id) || { x: 50, y: 50, facingLeft: false };
               const sel = idea.id === selectedId;
+              const dimmed = !matchesFilter(idea);
               const size = compact ? 38 : undefined;
               return `
-                <div class="creature-node ${sel ? 'is-selected' : ''}"
+                <div class="creature-node ${sel ? 'is-selected' : ''} ${dimmed ? 'is-dimmed' : ''} ${idea.is_expired ? 'is-expired' : ''}"
                      data-id="${esc(idea.id)}"
                      style="left:${p.x}%;top:${p.y}%">
-                  <div class="sprite-wrap">
+                  <div class="sprite-wrap ${p.facingLeft ? 'facing-left' : ''}">
                     ${sel ? '<div class="sel-ring"></div>' : ''}
                     ${idea.is_expired ? '<span class="expired-badge">☄️</span>' : ''}
                     ${renderDinoSvg(idea.priority, idea.outfit, idea.is_urgent, size)}
                   </div>
-                  <div class="creature-label ${sel ? 'is-selected' : ''}">${esc(idea.title)}</div>
+                  <div class="creature-label ${sel ? 'is-selected' : ''} ${idea.is_expired ? 'is-expired' : ''}">${esc(idea.title)}</div>
                 </div>
               `;
             })
@@ -379,14 +556,21 @@ function renderLanesView(payload: GardenPayload): string {
                   : `<div class="lane-items">${items
                       .map((idea) => {
                         const sel = idea.id === selectedId;
+                        const dimmed = !matchesFilter(idea);
                         return `
-                          <button class="lane-item ${sel ? 'is-selected' : ''}" data-select="${esc(idea.id)}">
-                            <div class="lane-avatar">${renderDinoSvg(idea.priority, idea.outfit, idea.is_urgent, 36)}</div>
-                            <div class="lane-meta">
-                              <div class="lane-title">${esc(idea.title)}</div>
-                              <div class="lane-sub">${idea.priority} · ${formatDaysLeft(idea)}</div>
+                          <div class="lane-row ${sel ? 'is-selected' : ''} ${dimmed ? 'is-dimmed' : ''}">
+                            <button class="lane-item-btn" data-select="${esc(idea.id)}">
+                              <div class="lane-avatar">${renderDinoSvg(idea.priority, idea.outfit, idea.is_urgent, 34)}</div>
+                              <div class="lane-meta">
+                                <div class="lane-title">${esc(idea.title)}</div>
+                                <div class="lane-sub">${idea.priority} · ${formatDaysLeft(idea)}</div>
+                              </div>
+                            </button>
+                            <div class="lane-quick">
+                              <button class="quick-mini" data-quick-ext="${esc(idea.id)}" title="延期 +7 天">+7d</button>
+                              <button class="quick-mini ok" data-quick-done="${esc(idea.id)}" title="標記 Done">✓</button>
                             </div>
-                          </button>
+                          </div>
                         `;
                       })
                       .join('')}</div>`
@@ -406,7 +590,7 @@ function renderInspector(payload: GardenPayload): string {
       <div class="inspector-card empty">
         <div class="empty-emoji">🦖</div>
         <div class="empty-text">
-          花園裡還沒有靈感恐龍，點右上角「+ 新靈感」或直接對我說「記一個靈感：...」就能孵化第一隻恐龍！
+          花園裡還沒有靈感恐龍，點右上角「+ 新靈感」（或按鍵盤 <code>N</code>）即可孵化第一隻恐龍！
         </div>
       </div>
     `;
@@ -420,7 +604,7 @@ function renderInspector(payload: GardenPayload): string {
       <div class="insp-top">
         <span class="insp-kicker">靈感恐龍卡片</span>
         <div class="insp-top-right">
-          <button id="btn-toggle-edit" class="mini-btn" title="編輯文字">${editingText ? '取消' : '✏️ 編輯'}</button>
+          <button id="btn-toggle-edit" class="mini-btn" title="編輯文字 (E)">${editingText ? '取消' : '✏️ 編輯'}</button>
           <span class="insp-badge">${esc(idea.id)} · ${idea.priority}</span>
         </div>
       </div>
@@ -431,8 +615,9 @@ function renderInspector(payload: GardenPayload): string {
             <form id="edit-idea-form" class="edit-form">
               <input id="edit-title" class="text-input" value="${esc(idea.title)}" placeholder="靈感標題" required />
               <textarea id="edit-notes" class="text-input" rows="2" placeholder="補充說明...">${esc(idea.notes)}</textarea>
+              <input id="edit-tags" class="text-input" value="${esc((idea.tags || []).join(', '))}" placeholder="標籤（逗號分隔，如 side-project, ui）" />
               <div class="edit-actions">
-                <button type="submit" class="btn-primary sm">儲存文字</button>
+                <button type="submit" class="btn-primary sm">儲存變更</button>
               </div>
             </form>
           `
@@ -446,6 +631,11 @@ function renderInspector(payload: GardenPayload): string {
                 <p class="insp-notes">${idea.notes ? esc(idea.notes) : '（沒有額外備註）'}</p>
               </div>
             </div>
+            ${
+              idea.tags && idea.tags.length > 0
+                ? `<div class="tag-row">${idea.tags.map((t) => `<span class="tag-pill">#${esc(t)}</span>`).join('')}</div>`
+                : ''
+            }
           `
       }
 
@@ -486,14 +676,21 @@ function renderInspector(payload: GardenPayload): string {
         </div>
       </div>
 
-      <div class="action-row">
-        <button id="btn-extend" class="btn-outline">⏳ 延期 +7 天</button>
-        <button id="btn-demote" class="btn-outline" ${idea.priority === 'P3' ? 'disabled' : ''}>⬇️ 降一級</button>
+      <div class="insp-section">
+        <div class="section-label">快速延期 / 降級</div>
+        <div class="snooze-row">
+          <button class="btn-outline" data-extend="3">⏳ +3d</button>
+          <button class="btn-outline" data-extend="7">⏳ +7d</button>
+          <button class="btn-outline" data-extend="30">⏳ +30d</button>
+          <button id="btn-demote" class="btn-outline" ${idea.priority === 'P3' ? 'disabled' : ''} title="降低一級 Priority">⬇️</button>
+        </div>
       </div>
 
-      <button id="btn-done" class="btn-done">
+      <button id="btn-done" class="btn-done" ${busy ? 'disabled' : ''}>
         ✨ 完成 / 關掉它（同步 Google Sheets → done）
       </button>
+
+      <div class="shortcut-hint">快捷鍵：N 新增 · E 編輯 · ←→ 切換恐龍 · Esc 關閉</div>
     </div>
   `;
 }
@@ -501,7 +698,7 @@ function renderInspector(payload: GardenPayload): string {
 function renderAddModal(payload: GardenPayload): string {
   if (!showAddModal) return '';
   return `
-    <div id="modal-backdrop" class="modal-backdrop">
+    <div id="modal-backdrop" class="modal-backdrop" data-close-modal="add">
       <div class="modal-card">
         <div class="modal-head">
           <h3>🦖 孵化新的靈感恐龍</h3>
@@ -510,7 +707,7 @@ function renderAddModal(payload: GardenPayload): string {
         <form id="add-idea-form" class="modal-form">
           <label class="field">
             <span>靈感標題 *</span>
-            <input id="new-title" class="text-input" placeholder="例如：做一個像素風恐龍番茄鐘" required autofocus />
+            <input id="new-title" class="text-input" placeholder="例如：做一個像素風恐龍番茄鐘" required />
           </label>
           <label class="field">
             <span>補充細節</span>
@@ -531,17 +728,97 @@ function renderAddModal(payload: GardenPayload): string {
               <input id="new-ttl" type="number" min="1" max="365" value="${payload.default_ttl_days || 14}" class="text-input" />
             </label>
           </div>
-          <label class="field">
-            <span>恐龍穿搭</span>
-            <select id="new-outfit" class="text-input">
-              ${OUTFITS.map((o) => `<option value="${o.key}">${o.emoji} ${o.label}</option>`).join('')}
-            </select>
-          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>恐龍穿搭</span>
+              <select id="new-outfit" class="text-input">
+                ${OUTFITS.map((o) => `<option value="${o.key}">${o.emoji} ${o.label}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field">
+              <span>標籤 (選填)</span>
+              <input id="new-tags" class="text-input" placeholder="side-project, ui" />
+            </label>
+          </div>
           <div class="modal-actions">
             <button type="button" id="btn-cancel-modal" class="btn-outline">取消</button>
             <button type="submit" class="btn-primary">放進花園</button>
           </div>
         </form>
+      </div>
+    </div>
+  `;
+}
+
+function renderFossilModal(payload: GardenPayload): string {
+  if (!showFossilModal) return '';
+  const doneList = payload.done_ideas || [];
+  return `
+    <div id="fossil-backdrop" class="modal-backdrop" data-close-modal="fossil">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3>🦴 恐龍化石博物館（已完成 ${payload.stats.total_done} 筆）</h3>
+          <button id="btn-close-fossil" class="icon-btn">✕</button>
+        </div>
+        ${
+          doneList.length === 0
+            ? '<div class="empty-text" style="padding:18px 0;text-align:center;">目前還沒有恐龍化石，完成第一個靈感就會展示在這裡！</div>'
+            : `<div class="fossil-list">${doneList
+                .map((item) => {
+                  const dateStr = (item.done_at || item.updated_at || '').slice(0, 10);
+                  return `
+                    <div class="fossil-item">
+                      ${renderFossilSvg(36)}
+                      <div class="fossil-meta">
+                        <div class="fossil-title">${esc(item.title)}</div>
+                        <div class="fossil-sub">${item.priority} · 完成於 ${esc(dateStr || '—')}</div>
+                      </div>
+                      <button class="mini-btn" data-reopen="${esc(item.id)}" title="復活回花園並給 +7 天">🥚 復活</button>
+                    </div>
+                  `;
+                })
+                .join('')}</div>`
+        }
+      </div>
+    </div>
+  `;
+}
+
+function renderTriageModal(payload: GardenPayload): string {
+  if (!showTriageModal) return '';
+  const expired = payload.ideas.filter((i) => i.is_expired && !triageSkippedIds.has(i.id));
+  const current = expired[0];
+  return `
+    <div id="triage-backdrop" class="modal-backdrop" data-close-modal="triage">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3>☄️ 過期靈感清理儀式（剩 ${expired.length} 隻）</h3>
+          <button id="btn-close-triage" class="icon-btn">✕</button>
+        </div>
+        ${
+          !current
+            ? `
+              <div class="triage-hero">
+                <div style="font-size:28px;">🌿</div>
+                <strong>所有過期恐龍都已處理完畢！</strong>
+                <button id="btn-finish-triage" class="btn-primary sm">回到花園</button>
+              </div>
+            `
+            : `
+              <div class="triage-hero">
+                ${renderDinoSvg(current.priority, current.outfit, true, 64)}
+                <strong>${esc(current.title)}</strong>
+                <div class="muted" style="font-size:12px;">${current.notes ? esc(current.notes) : '（無備註）'}</div>
+                <div class="expiry-val urgent">${current.priority} · ${formatDaysLeft(current)}</div>
+              </div>
+              <div class="triage-actions">
+                <button id="btn-triage-ext" class="btn-outline" data-tid="${esc(current.id)}">⏳ 延期 +7 天復活</button>
+                <button id="btn-triage-demote" class="btn-outline" data-tid="${esc(current.id)}">⬇️ 降級並 +14 天</button>
+                <button id="btn-triage-done" class="btn-done" data-tid="${esc(current.id)}">🦴 送進化石館 (Done)</button>
+                <button id="btn-triage-skip" class="btn-outline" data-tid="${esc(current.id)}">略過這隻 →</button>
+              </div>
+            `
+        }
       </div>
     </div>
   `;
@@ -564,12 +841,12 @@ function render() {
         <div class="brand">
           <span class="brand-title">🦖 DinoGarden</span>
           <span id="busy-indicator" class="busy-dot" title="同步中"></span>
-          <div class="scoreboard">
+          <button id="btn-open-fossils" class="scoreboard-btn" title="點擊開啟恐龍化石博物館（已完成歷史）">
             <span class="muted">HI</span>
             <strong>${hiScore}</strong>
             <span class="sep">|</span>
-            <span class="ok-txt">DONE ${doneStr}</span>
-          </div>
+            <span class="ok-txt">🦴 DONE ${doneStr}</span>
+          </button>
         </div>
 
         <div class="toolbar">
@@ -582,16 +859,19 @@ function render() {
               : ''
           }
           ${
-            updateInfo?.update_available
-              ? `<button id="btn-apply-update" class="pill-btn pill-warn" title="${esc(updateInfo.latest_message || 'GitHub 有新版本')}">
-                   ⬆️ 更新 (+${updateInfo.behind_count || 1})
+            state.sheet_ready && state.stats.expired_count > 0
+              ? `<button id="btn-open-triage" class="pill-btn pill-danger" title="快速批次整理過期靈感">
+                   ☄️ 清理過期 (${state.stats.expired_count})
                  </button>`
               : ''
           }
+          <span id="update-slot"></span>
           ${renderSheetButton(state)}
           <button id="btn-open-add" class="btn-primary sm" ${state.sheet_ready ? '' : 'disabled title="請先連結 Google Sheets"'}>+ 新靈感</button>
         </div>
       </header>
+
+      ${renderFilterBar(state)}
 
       ${
         !state.sheet_ready
@@ -608,12 +888,44 @@ function render() {
           `
       }
 
-      <div id="toast-pill" class="toast-pill ${toastMsg ? 'visible' : ''}">${esc(toastMsg)}</div>
+      <div id="toast-pill" class="toast-pill"></div>
       ${renderAddModal(state)}
+      ${renderFossilModal(state)}
+      ${renderTriageModal(state)}
     </div>
   `;
 
+  injectUpdateButtonInPlace();
+  renderToastInPlace();
   wireEvents();
+
+  // Focus active form input cleanly
+  if (showAddModal) {
+    (document.getElementById('new-title') as HTMLInputElement | null)?.focus();
+  } else if (editingText) {
+    (document.getElementById('edit-title') as HTMLInputElement | null)?.focus();
+  }
+}
+
+async function completeWithUndo(idea: IdeaItem) {
+  if (busy) return;
+  const targetId = idea.id;
+  const pos = phys.get(targetId);
+  if (pos) spawnConfetti(pos.x, pos.y);
+  const node = document.querySelector<HTMLElement>(`.creature-node[data-id="${targetId}"]`);
+  if (node) node.classList.add('pop-done');
+
+  window.setTimeout(async () => {
+    await callServer('app_complete_idea', { idea_id: targetId });
+    bumpScoreboard();
+    showToast(`✨ 已完成「${idea.title}」`, {
+      label: '↩️ 復原',
+      run: async () => {
+        await callServer('app_reopen_idea', { idea_id: targetId });
+        showToast(`🥚 已將「${idea.title}」救回花園！`);
+      },
+    });
+  }, 340);
 }
 
 function wireEvents() {
@@ -626,22 +938,99 @@ function wireEvents() {
     });
   });
 
-  document.getElementById('btn-open-sheet')?.addEventListener('click', async () => {
-    const url = state?.sheet?.spreadsheet_url;
-    if (url) {
-      await app.openLink({ url });
-    }
+  document.querySelectorAll<HTMLButtonElement>('[data-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      filterMode = btn.dataset.filter || 'all';
+      render();
+    });
   });
 
-  document.getElementById('btn-apply-update')?.addEventListener('click', async () => {
-    showToast('正在從 GitHub 拉取最新版本...');
-    const res = await callServer('app_apply_update');
-    const ur = (res?.structuredContent as unknown as GardenPayload | undefined)?.update_result;
-    if (ur?.ok) {
-      showToast('✅ ' + (ur.message || '更新完成！'));
-    } else if (ur?.error) {
-      showToast('⚠️ ' + ur.error);
-    }
+  const searchEl = document.getElementById('search-input') as HTMLInputElement | null;
+  searchEl?.addEventListener('input', () => {
+    searchQuery = searchEl.value;
+    // Update dimming in-place so search input never loses focus!
+    document.querySelectorAll<HTMLElement>('.creature-node').forEach((el) => {
+      const idea = state?.ideas.find((i) => i.id === el.dataset.id);
+      if (idea) el.classList.toggle('is-dimmed', !matchesFilter(idea));
+    });
+    document.querySelectorAll<HTMLElement>('.lane-row').forEach((row) => {
+      const id = row.querySelector<HTMLElement>('[data-select]')?.dataset.select;
+      const idea = state?.ideas.find((i) => i.id === id);
+      if (idea) row.classList.toggle('is-dimmed', !matchesFilter(idea));
+    });
+  });
+
+  document.getElementById('btn-open-fossils')?.addEventListener('click', () => {
+    showFossilModal = true;
+    render();
+  });
+  document.getElementById('btn-close-fossil')?.addEventListener('click', () => {
+    showFossilModal = false;
+    render();
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-reopen]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.reopen!;
+      showFossilModal = false;
+      await callServer('app_reopen_idea', { idea_id: id, extend_days: 7 });
+      showToast('🥚 恐龍已復活回到花園（+7 天）！');
+    });
+  });
+
+  document.getElementById('btn-open-triage')?.addEventListener('click', () => {
+    triageSkippedIds.clear();
+    showTriageModal = true;
+    render();
+  });
+  document.getElementById('btn-close-triage')?.addEventListener('click', () => {
+    showTriageModal = false;
+    render();
+  });
+  document.getElementById('btn-finish-triage')?.addEventListener('click', () => {
+    showTriageModal = false;
+    render();
+  });
+  document.getElementById('btn-triage-ext')?.addEventListener('click', async (e) => {
+    const id = (e.currentTarget as HTMLElement).dataset.tid!;
+    await callServer('app_update_idea', { idea_id: id, extend_days: 7 });
+    showToast('⏳ 已延期 +7 天復活！');
+  });
+  document.getElementById('btn-triage-demote')?.addEventListener('click', async (e) => {
+    const id = (e.currentTarget as HTMLElement).dataset.tid!;
+    const idea = state?.ideas.find((i) => i.id === id);
+    const order: PriorityKey[] = ['P0', 'P1', 'P2', 'P3'];
+    const idx = idea ? order.indexOf(idea.priority) : 2;
+    const nextP = order[Math.min(3, idx + 1)];
+    await callServer('app_update_idea', { idea_id: id, priority: nextP, extend_days: 14 });
+    showToast(`⬇️ 已降級為 ${nextP} 並延期 +14 天`);
+  });
+  document.getElementById('btn-triage-done')?.addEventListener('click', async (e) => {
+    const id = (e.currentTarget as HTMLElement).dataset.tid!;
+    await callServer('app_complete_idea', { idea_id: id });
+    bumpScoreboard();
+    showToast('🦴 已送進化石博物館！');
+  });
+  document.getElementById('btn-triage-skip')?.addEventListener('click', (e) => {
+    const id = (e.currentTarget as HTMLElement).dataset.tid!;
+    triageSkippedIds.add(id);
+    render();
+  });
+
+  // Close modals on backdrop click
+  document.querySelectorAll<HTMLElement>('[data-close-modal]').forEach((backdrop) => {
+    backdrop.addEventListener('click', (e) => {
+      if (e.target !== backdrop) return;
+      const which = backdrop.dataset.closeModal;
+      if (which === 'add') showAddModal = false;
+      if (which === 'fossil') showFossilModal = false;
+      if (which === 'triage') showTriageModal = false;
+      render();
+    });
+  });
+
+  document.getElementById('btn-open-sheet')?.addEventListener('click', async () => {
+    const url = state?.sheet?.spreadsheet_url;
+    if (url) await app.openLink({ url });
   });
 
   const handleSync = async () => {
@@ -668,16 +1057,17 @@ function wireEvents() {
   };
   document.getElementById('btn-auth-sheet')?.addEventListener('click', handleAuth);
   document.getElementById('btn-gate-auth')?.addEventListener('click', handleAuth);
-
   document.getElementById('btn-gate-recheck')?.addEventListener('click', async () => {
     await callServer('app_get_state');
   });
 
-  document.getElementById('btn-open-add')?.addEventListener('click', () => {
+  const openAdd = () => {
     if (!state?.sheet_ready) return;
     showAddModal = true;
     render();
-  });
+  };
+  document.getElementById('btn-open-add')?.addEventListener('click', openAdd);
+  document.getElementById('btn-empty-egg')?.addEventListener('click', openAdd);
   document.getElementById('btn-close-modal')?.addEventListener('click', () => {
     showAddModal = false;
     render();
@@ -694,6 +1084,7 @@ function wireEvents() {
     const priority = (document.getElementById('new-priority') as HTMLSelectElement).value as PriorityKey;
     const ttlDays = Number((document.getElementById('new-ttl') as HTMLInputElement).value || 14);
     const outfit = (document.getElementById('new-outfit') as HTMLSelectElement).value as OutfitKey;
+    const tags = parseTagsInput((document.getElementById('new-tags') as HTMLInputElement).value || '');
     if (!title) return;
     showAddModal = false;
     await callServer('app_create_idea', {
@@ -702,6 +1093,7 @@ function wireEvents() {
       priority,
       ttl_days: ttlDays,
       outfit,
+      tags,
     });
     showToast(`🦖 已孵化「${title}」並寫入 Google Sheets！`);
   });
@@ -711,6 +1103,22 @@ function wireEvents() {
       selectedId = el.dataset.select || null;
       editingText = false;
       render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-quick-ext]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.quickExt!;
+      await callServer('app_update_idea', { idea_id: id, extend_days: 7 });
+      showToast('⏳ 已延期 +7 天');
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-quick-done]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.quickDone!;
+      const idea = state?.ideas.find((i) => i.id === id);
+      if (idea) await completeWithUndo(idea);
     });
   });
 
@@ -724,8 +1132,9 @@ function wireEvents() {
     if (!selectedId) return;
     const title = (document.getElementById('edit-title') as HTMLInputElement).value.trim();
     const notes = (document.getElementById('edit-notes') as HTMLTextAreaElement).value.trim();
+    const tags = parseTagsInput((document.getElementById('edit-tags') as HTMLInputElement).value || '');
     editingText = false;
-    await callServer('app_update_idea', { idea_id: selectedId, title, notes });
+    await callServer('app_update_idea', { idea_id: selectedId, title, notes, tags });
     showToast('✏️ 已更新並同步至 Google Sheets');
   });
 
@@ -751,10 +1160,13 @@ function wireEvents() {
     });
   });
 
-  document.getElementById('btn-extend')?.addEventListener('click', async () => {
-    if (!selectedId) return;
-    await callServer('app_update_idea', { idea_id: selectedId, extend_days: 7 });
-    showToast('⏳ 已延期 +7 天，恐龍沿賽道往左走回安全區！');
+  document.querySelectorAll<HTMLButtonElement>('[data-extend]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!selectedId) return;
+      const days = Number(btn.dataset.extend || 7);
+      await callServer('app_update_idea', { idea_id: selectedId, extend_days: days });
+      showToast(`⏳ 已延期 +${days} 天，恐龍轉身走回安全區！`);
+    });
   });
 
   document.getElementById('btn-demote')?.addEventListener('click', async () => {
@@ -772,21 +1184,43 @@ function wireEvents() {
 
   document.getElementById('btn-done')?.addEventListener('click', async () => {
     if (!selectedId || !state) return;
-    const targetId = selectedId;
-    const node = document.querySelector<HTMLElement>(`.creature-node[data-id="${targetId}"]`);
-    if (node) node.classList.add('pop-done');
-    window.setTimeout(async () => {
-      await callServer('app_complete_idea', { idea_id: targetId });
-      showToast('✨ 完成！Google Sheets 已標記為 done');
-    }, 360);
+    const idea = state.ideas.find((i) => i.id === selectedId);
+    if (idea) await completeWithUndo(idea);
   });
 
-  // Drag & Drop handlers
+  // Drag & Drop handlers with live quadrant highlight, preview pill, pointercancel & Undo
   document.querySelectorAll<HTMLElement>('.creature-node').forEach((el) => {
     const id = el.dataset.id!;
     let sx = 0;
     let sy = 0;
     let moved = false;
+
+    const clearDragVisuals = () => {
+      const p = phys.get(id);
+      if (p) p.dragging = false;
+      el.classList.remove('dragging');
+      document.getElementById('quadrant-canvas')?.classList.remove('is-dragging');
+      document.querySelectorAll('.quad-zone.drop-target').forEach((z) => z.classList.remove('drop-target'));
+      document.getElementById('drag-preview-pill')?.classList.remove('visible');
+    };
+
+    const computeDropTarget = (xPct: number, yPct: number) => {
+      let prio: PriorityKey = 'P2';
+      if (yPct < 25) prio = 'P0';
+      else if (yPct < 50) prio = 'P1';
+      else if (yPct < 75) prio = 'P2';
+      else prio = 'P3';
+      const urgent = xPct >= 50;
+      const quad =
+        prio === 'P0' || prio === 'P1'
+          ? urgent
+            ? 'Q1'
+            : 'Q2'
+          : urgent
+            ? 'Q3'
+            : 'Q4';
+      return { prio, urgent, quad };
+    };
 
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -803,33 +1237,66 @@ function wireEvents() {
       const p = phys.get(id);
       const canvas = document.getElementById('quadrant-canvas');
       if (!p || !p.dragging || !canvas) return;
-      if (Math.hypot(e.clientX - sx, e.clientY - sy) > 4) moved = true;
+      if (Math.hypot(e.clientX - sx, e.clientY - sy) > 4) {
+        moved = true;
+        canvas.classList.add('is-dragging');
+      }
       const rect = canvas.getBoundingClientRect();
       p.x = Math.max(7, Math.min(93, ((e.clientX - rect.left) / rect.width) * 100));
       p.y = Math.max(11, Math.min(89, ((e.clientY - rect.top) / rect.height) * 100));
       el.style.left = `${p.x}%`;
       el.style.top = `${p.y}%`;
+
+      if (moved) {
+        const idea = state?.ideas.find((i) => i.id === id);
+        const { prio, urgent, quad } = computeDropTarget(p.x, p.y);
+        document.querySelectorAll<HTMLElement>('.quad-zone').forEach((z) => {
+          z.classList.toggle('drop-target', z.dataset.quad === quad);
+        });
+        const pill = document.getElementById('drag-preview-pill');
+        if (pill && idea) {
+          const crossed = urgent !== idea.is_urgent;
+          const timeText = crossed
+            ? urgent
+              ? '緊急 (2天)'
+              : '安全區 (10天)'
+            : '維持原期限';
+          pill.textContent = `釋放 → ${prio} · ${timeText}`;
+          pill.style.left = `${p.x}%`;
+          pill.style.top = `${p.y}%`;
+          pill.classList.add('visible');
+        }
+      }
+    });
+
+    el.addEventListener('pointercancel', () => {
+      clearDragVisuals();
     });
 
     el.addEventListener('pointerup', async () => {
       const p = phys.get(id);
       if (!p || !p.dragging) return;
-      p.dragging = false;
-      el.classList.remove('dragging');
+      const dropX = p.x;
+      const dropY = p.y;
+      clearDragVisuals();
+
+      const prevSelected = selectedId;
       selectedId = id;
       editingText = false;
 
       if (moved && state) {
         const idea = state.ideas.find((i) => i.id === id);
         if (idea) {
-          let newP: PriorityKey = 'P2';
-          if (p.y < 25) newP = 'P0';
-          else if (p.y < 50) newP = 'P1';
-          else if (p.y < 75) newP = 'P2';
-          else newP = 'P3';
-
-          const nowUrgent = p.x >= 50;
+          const { prio: newP, urgent: nowUrgent } = computeDropTarget(dropX, dropY);
+          const oldP = idea.priority;
+          const oldExpiresAt = idea.expires_at;
           const oldUrgent = idea.is_urgent;
+
+          if (newP === oldP && nowUrgent === oldUrgent) {
+            if (prevSelected !== selectedId) render();
+            return;
+          }
+
           const args: Record<string, unknown> = { idea_id: id, priority: newP };
           if (nowUrgent !== oldUrgent) {
             args.set_days_left = nowUrgent ? 2.0 : 10.0;
@@ -842,16 +1309,32 @@ function wireEvents() {
           }
           render();
           await callServer('app_update_idea', args);
-          showToast(`已移動至 ${newP}${nowUrgent ? '（緊急）' : '（安全區）'}`);
+          showToast(
+            `已移動至 ${newP}${nowUrgent !== oldUrgent ? (nowUrgent ? '（緊急 2 天）' : '（安全區 10 天）') : ''}`,
+            {
+              label: '↩️ 復原',
+              run: async () => {
+                await callServer('app_update_idea', {
+                  idea_id: id,
+                  priority: oldP,
+                  expires_at: oldExpiresAt,
+                });
+                showToast('已復原先前位置與期限');
+              },
+            },
+          );
           return;
         }
       }
-      render();
+
+      if (prevSelected !== selectedId) {
+        render();
+      }
     });
   });
 }
 
-// Grounded 2-frame leg stride loop (zero vertical bouncing!)
+// Grounded 2-frame leg stride + pairwise collision avoidance + facing direction flip!
 function tick(ts: number) {
   if (state) {
     if (ts - lastSwap > 95) {
@@ -860,7 +1343,6 @@ function tick(ts: number) {
       document.querySelectorAll<HTMLElement>('.sprite-wrap').forEach((wrap) => {
         const node = wrap.closest<HTMLElement>('.creature-node');
         if (!node) {
-          // Onboarding dino gentle stroll
           wrap.classList.toggle('frame-b', Math.floor(frameTick / 4) % 2 === 0);
           return;
         }
@@ -874,6 +1356,29 @@ function tick(ts: number) {
     }
 
     if (state.sheet_ready && (!isNarrow() || narrowMode === 'quadrant')) {
+      const activeIdeas = state.ideas;
+      // Compute gentle pairwise separation so crowded dinos spread cleanly
+      for (let i = 0; i < activeIdeas.length; i++) {
+        const a = phys.get(activeIdeas[i].id);
+        if (!a || a.dragging) continue;
+        for (let j = i + 1; j < activeIdeas.length; j++) {
+          const b = phys.get(activeIdeas[j].id);
+          if (!b || b.dragging) continue;
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
+          const minDx = 11.5;
+          const minDy = 10.5;
+          if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
+            const pushX = (dx === 0 ? (Math.random() - 0.5) : Math.sign(dx)) * 0.018;
+            const pushY = (dy === 0 ? (Math.random() - 0.5) : Math.sign(dy)) * 0.014;
+            a.vx += pushX;
+            a.vy += pushY;
+            b.vx -= pushX;
+            b.vy -= pushY;
+          }
+        }
+      }
+
       document.querySelectorAll<HTMLElement>('.creature-node').forEach((el) => {
         const id = el.dataset.id!;
         const idea = state?.ideas.find((i) => i.id === id);
@@ -881,26 +1386,86 @@ function tick(ts: number) {
         if (!idea || !p || p.dragging) return;
 
         const { baseX, yMin, yMax } = targetRange(idea);
-        const speed = idea.is_urgent ? 0.042 : 0.02;
+        const speed = idea.is_urgent ? 0.042 : 0.022;
 
-        p.vx += (Math.random() - 0.5) * 0.007;
-        p.vy += (Math.random() - 0.5) * 0.006;
-        p.vx += (baseX - p.x) * 0.0028;
-        p.vy += ((yMin + yMax) / 2 - p.y) * 0.0028;
+        p.vx += (Math.random() - 0.5) * 0.006;
+        p.vy += (Math.random() - 0.5) * 0.005;
+        p.vx += (baseX - p.x) * 0.0024;
+        p.vy += ((yMin + yMax) / 2 - p.y) * 0.0026;
 
-        p.vx = Math.max(-speed, Math.min(speed, p.vx * 0.96));
-        p.vy = Math.max(-speed, Math.min(speed, p.vy * 0.96));
+        p.vx = Math.max(-speed, Math.min(speed, p.vx * 0.95));
+        p.vy = Math.max(-speed, Math.min(speed, p.vy * 0.95));
 
         p.x = Math.max(7, Math.min(93, p.x + p.vx));
-        p.y = Math.max(yMin - 2, Math.min(yMax + 2, p.y + p.vy));
+        p.y = Math.max(yMin - 3, Math.min(yMax + 3, p.y + p.vy));
+
+        // Flip facing direction smoothly based on horizontal velocity
+        if (p.vx < -0.008) p.facingLeft = true;
+        else if (p.vx > 0.008) p.facingLeft = false;
 
         el.style.left = `${p.x}%`;
         el.style.top = `${p.y}%`;
+        const wrap = el.querySelector('.sprite-wrap');
+        if (wrap) wrap.classList.toggle('facing-left', p.facingLeft);
       });
     }
   }
   requestAnimationFrame(tick);
 }
+
+// Global keyboard shortcuts (N, E, Esc, Arrow keys)
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (showAddModal || showFossilModal || showTriageModal || editingText) {
+      showAddModal = false;
+      showFossilModal = false;
+      showTriageModal = false;
+      editingText = false;
+      render();
+    }
+    return;
+  }
+
+  const tag = (document.activeElement?.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  if (!state?.sheet_ready) return;
+
+  if (e.key === 'n' || e.key === 'N') {
+    e.preventDefault();
+    showAddModal = true;
+    render();
+  } else if ((e.key === 'e' || e.key === 'E') && selectedId) {
+    e.preventDefault();
+    editingText = !editingText;
+    render();
+  } else if (
+    (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowUp') &&
+    state.ideas.length > 0
+  ) {
+    e.preventDefault();
+    const ids = state.ideas.map((i) => i.id);
+    const curIdx = selectedId ? ids.indexOf(selectedId) : -1;
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+    const nextIdx = (curIdx + step + ids.length) % ids.length;
+    selectedId = ids[nextIdx];
+    editingText = false;
+    render();
+  }
+});
+
+// Debounced resize that only re-renders when crossing narrow breakpoint (never wipes typing!)
+window.addEventListener('resize', () => {
+  if (resizeTimer) window.clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(() => {
+    const nowNarrow = isNarrow();
+    if (nowNarrow !== lastNarrowState) {
+      lastNarrowState = nowNarrow;
+      if (state && !showAddModal && !editingText) {
+        render();
+      }
+    }
+  }, 150);
+});
 
 app.ontoolinput = () => {
   if (!state) render();
@@ -916,10 +1481,6 @@ app.onhostcontextchanged = (ctx) => {
   applyTheme(ctx.theme, ctx.styles?.variables as Record<string, string> | undefined);
 };
 
-window.addEventListener('resize', () => {
-  if (state) render();
-});
-
 await app.connect();
 const ctx = app.getHostContext();
 applyTheme(ctx?.theme, ctx?.styles?.variables as Record<string, string> | undefined);
@@ -930,7 +1491,7 @@ if (!state) {
 render();
 requestAnimationFrame(tick);
 
-// Non-blocking background check for GitHub updates
+// Non-blocking background check for GitHub updates (updates slot in-place without clobbering forms!)
 void app
   .callServerTool({ name: 'app_check_update', arguments: {} })
   .then((res) => {
@@ -938,7 +1499,7 @@ void app
       const p = res.structuredContent as unknown as GardenPayload;
       if (p.update_info) {
         updateInfo = p.update_info;
-        render();
+        injectUpdateButtonInPlace();
       }
     }
   })

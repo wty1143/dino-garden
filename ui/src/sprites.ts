@@ -46,29 +46,29 @@ export const MORANDI_THEME = {
       name: '🌿 溫室育苗台 (重要·不急)',
       shortName: '🌿 重要·不急',
       bg: 'rgba(138, 162, 146, 0.13)',
-      pillBg: 'rgba(138, 162, 146, 0.24)',
-      pillText: '#5e7a67',
+      pillBg: 'var(--q2-bg)',
+      pillText: 'var(--q2-text)',
     },
     Q1: {
       name: '🏺 陶土衝刺區 (重要·急)',
       shortName: '🏺 重要·急',
       bg: 'rgba(198, 127, 114, 0.14)',
-      pillBg: 'rgba(198, 127, 114, 0.25)',
-      pillText: '#b55b4b',
+      pillBg: 'var(--q1-bg)',
+      pillText: 'var(--q1-text)',
     },
     Q4: {
       name: '☁️ 燕麥散步區 (次要·不急)',
       shortName: '☁️ 次要·不急',
       bg: 'rgba(142, 164, 184, 0.11)',
-      pillBg: 'rgba(142, 164, 184, 0.22)',
-      pillText: '#5c768d',
+      pillBg: 'var(--q4-bg)',
+      pillText: 'var(--q4-text)',
     },
     Q3: {
       name: '🌾 暖沙快閃區 (次要·急)',
       shortName: '🌾 次要·急',
       bg: 'rgba(209, 174, 125, 0.14)',
-      pillBg: 'rgba(209, 174, 125, 0.26)',
-      pillText: '#9c743c',
+      pillBg: 'var(--q3-bg)',
+      pillText: 'var(--q3-text)',
     },
   } as Record<'Q1' | 'Q2' | 'Q3' | 'Q4', QuadrantStyle>,
   dinoColors: {
@@ -91,8 +91,6 @@ export const MORANDI_THEME = {
     partyHat: '#83a08d',
     partyStripe: '#e2bd6b',
     partyPom: '#c77368',
-    brickMain: '#6e9478',
-    brickTop: '#93b89c',
     streetCap: '#c77368',
     streetBoard: '#d4a359',
     streetWheel: '#5b6f8e',
@@ -118,13 +116,28 @@ export function renderDinoSvg(
   customSize?: number,
 ): string {
   const acc = MORANDI_THEME.accessories;
-  const bodyColor =
-    outfit === 'brick'
-      ? acc.brickMain
-      : MORANDI_THEME.dinoColors[priority] || MORANDI_THEME.dinoColors.P2;
+  // Preserve priority color coding across all outfits (including brick!)
+  const bodyColor = MORANDI_THEME.dinoColors[priority] || MORANDI_THEME.dinoColors.P2;
   const size =
     customSize ??
     (priority === 'P0' ? 56 : priority === 'P1' ? 52 : priority === 'P2' ? 48 : 44);
+
+  // Subtle grounded shadow + urgent pixel dust puffs
+  const groundShadow = `
+    <ellipse cx="14.5" cy="29.6" rx="8.2" ry="1.7" fill="rgba(0,0,0,0.14)"/>
+    ${
+      urgent
+        ? `
+      <g class="dust-fx" shape-rendering="crispEdges" opacity="0.45">
+        <rect class="leg-f1" x="2" y="27" width="2" height="2" fill="currentColor"/>
+        <rect class="leg-f1" x="5" y="28" width="1.5" height="1.5" fill="currentColor"/>
+        <rect class="leg-f2" x="1" y="28" width="2" height="1.5" fill="currentColor"/>
+        <rect class="leg-f2" x="4" y="26.5" width="1.5" height="1.5" fill="currentColor"/>
+      </g>
+    `
+        : ''
+    }
+  `;
 
   // 2D Classic Flat Pixel-Art Chrome Dino Body (crispEdges)
   const flatPixelBody = `
@@ -151,9 +164,15 @@ export function renderDinoSvg(
       ${
         outfit === 'brick'
           ? `
-        <rect x="16" y="4" width="2" height="1" fill="${acc.brickTop}"/>
-        <rect x="20" y="4" width="2" height="1" fill="${acc.brickTop}"/>
-        <rect x="11" y="14" width="2" height="1" fill="${acc.brickTop}"/>
+        <!-- Tone-on-tone LEGO brick studs + subtle seam lines -->
+        <rect x="16" y="3.8" width="2.2" height="1.2" fill="${bodyColor}"/>
+        <rect x="16" y="3.8" width="2.2" height="0.6" fill="rgba(255,255,255,0.45)"/>
+        <rect x="20" y="3.8" width="2.2" height="1.2" fill="${bodyColor}"/>
+        <rect x="20" y="3.8" width="2.2" height="0.6" fill="rgba(255,255,255,0.45)"/>
+        <rect x="10.5" y="14" width="2" height="1" fill="${bodyColor}"/>
+        <rect x="10.5" y="14" width="2" height="0.5" fill="rgba(255,255,255,0.45)"/>
+        <rect x="9" y="18.5" width="9" height="0.5" fill="rgba(0,0,0,0.16)"/>
+        <rect x="14" y="9" width="10" height="0.5" fill="rgba(0,0,0,0.14)"/>
       `
           : ''
       }
@@ -278,9 +297,53 @@ export function renderDinoSvg(
 
   return `
     <svg class="dino-svg" viewBox="0 -3 32 36" width="${size}" height="${Math.round(size * 1.1)}">
+      ${groundShadow}
       ${flatPixelBody}
       ${accessorySvg}
       ${urgentFx}
+    </svg>
+  `;
+}
+
+export function renderFossilSvg(size = 38): string {
+  return `
+    <svg viewBox="0 0 32 32" width="${size}" height="${size}" shape-rendering="crispEdges">
+      <rect x="14" y="4" width="9" height="1" fill="#c9c2b2"/>
+      <rect x="13" y="5" width="11" height="5" fill="#d9d3c5"/>
+      <rect x="16" y="6" width="2" height="2" fill="#52525b"/>
+      <rect x="13" y="10" width="5" height="1" fill="#c9c2b2"/>
+      <rect x="13" y="11" width="8" height="1" fill="#c9c2b2"/>
+      <!-- Spine & Ribs -->
+      <rect x="12" y="12" width="3" height="2" fill="#c9c2b2"/>
+      <rect x="10" y="14" width="6" height="2" fill="#d9d3c5"/>
+      <rect x="10" y="17" width="6" height="1" fill="#c9c2b2"/>
+      <rect x="10" y="19" width="5" height="1" fill="#c9c2b2"/>
+      <rect x="4" y="16" width="6" height="2" fill="#c9c2b2"/>
+      <rect x="10" y="21" width="5" height="2" fill="#d9d3c5"/>
+      <rect x="10" y="23" width="2" height="4" fill="#c9c2b2"/>
+      <rect x="14" y="23" width="2" height="4" fill="#c9c2b2"/>
+    </svg>
+  `;
+}
+
+export function renderDinoEggSvg(size = 56): string {
+  return `
+    <svg viewBox="0 0 24 28" width="${size}" height="${Math.round(size * 1.15)}" shape-rendering="crispEdges">
+      <ellipse cx="12" cy="25.5" rx="7" ry="1.6" fill="rgba(0,0,0,0.14)"/>
+      <rect x="9" y="4" width="6" height="2" fill="#7d9885"/>
+      <rect x="7" y="6" width="10" height="3" fill="#e8e4da"/>
+      <rect x="6" y="9" width="12" height="10" fill="#f3f0e8"/>
+      <rect x="7" y="19" width="10" height="3" fill="#e8e4da"/>
+      <rect x="9" y="22" width="6" height="2" fill="#d5cfc2"/>
+      <!-- Morandi spots -->
+      <rect x="8" y="10" width="3" height="3" fill="#83a08d"/>
+      <rect x="14" y="14" width="3" height="3" fill="#c77368"/>
+      <rect x="9" y="17" width="2" height="2" fill="#9e8fb2"/>
+      <!-- Zigzag hatch crack -->
+      <rect x="7" y="13" width="2" height="1" fill="#5e7a67"/>
+      <rect x="9" y="14" width="2" height="1" fill="#5e7a67"/>
+      <rect x="11" y="13" width="2" height="1" fill="#5e7a67"/>
+      <rect x="13" y="14" width="2" height="1" fill="#5e7a67"/>
     </svg>
   `;
 }
@@ -311,10 +374,41 @@ function tinyCactusSvg(cls: string, color: string): string {
   `;
 }
 
-export function renderDioramaScenery(): string {
+export function renderDioramaScenery(expiredCount = 0): string {
   const { cactusA, cactusB, cactusUrgent } = MORANDI_THEME.accessories;
+  const hour = new Date().getHours();
+  const isNight = hour >= 19 || hour < 6;
+
+  const skyMood = isNight
+    ? `
+      <svg class="sky-moon" width="22" height="22" viewBox="0 0 16 16" shape-rendering="crispEdges">
+        <rect x="6" y="2" width="4" height="2" fill="#e2bd6b"/>
+        <rect x="4" y="4" width="4" height="8" fill="#e2bd6b"/>
+        <rect x="6" y="12" width="4" height="2" fill="#e2bd6b"/>
+        <rect x="12" y="4" width="1.5" height="1.5" fill="#e2bd6b" opacity="0.7"/>
+        <rect x="2" y="11" width="1.5" height="1.5" fill="#e2bd6b" opacity="0.5"/>
+      </svg>
+    `
+    : '';
+
+  const healthMood =
+    expiredCount > 0
+      ? `<div class="sky-meteor" title="有過期靈感流星！">☄️</div>`
+      : `
+        <svg class="garden-flower" width="16" height="16" viewBox="0 0 12 12" shape-rendering="crispEdges">
+          <rect x="5" y="6" width="2" height="5" fill="${cactusA}"/>
+          <rect x="4" y="3" width="4" height="4" fill="#e2bd6b"/>
+          <rect x="5" y="4" width="2" height="2" fill="#c77368"/>
+        </svg>
+      `;
+
   return `
-    <!-- Soft Pixel Clouds -->
+    <!-- Right-side Deadline Danger Strip -->
+    <div class="finish-danger-strip"></div>
+
+    <!-- Soft Pixel Clouds & Day/Night Sky Mood -->
+    ${skyMood}
+    ${healthMood}
     <svg class="scenery-cloud scenery-cloud-a" width="52" height="20" viewBox="0 0 26 10">
       <rect x="6" y="2" width="12" height="3" rx="1" fill="currentColor"/>
       <rect x="2" y="4" width="22" height="4" rx="1.5" fill="currentColor"/>
@@ -324,7 +418,7 @@ export function renderDioramaScenery(): string {
       <rect x="2" y="4" width="22" height="4" rx="1.5" fill="currentColor"/>
     </svg>
 
-    <!-- Upper X-axis Racing Track (divides Important vs Secondary) -->
+    <!-- Upper X-axis Racing Track -->
     <div class="x-race-lane">
       <div class="x-race-dashes"></div>
       <div class="x-race-pebbles"></div>
@@ -336,7 +430,7 @@ export function renderDioramaScenery(): string {
     ${cactusSvg('cactus-mid-2', 24, 30, cactusA)}
     ${tinyCactusSvg('cactus-mid-3', cactusUrgent)}
 
-    <!-- Rich Morandi Cactus Trio along bottom horizon -->
+    <!-- Rich Morandi Cacti along bottom horizon -->
     ${cactusSvg('cactus-bot-1', 32, 40, cactusA)}
     ${tinyCactusSvg('cactus-bot-2', cactusB)}
     ${cactusSvg('cactus-bot-3', 28, 35, cactusB)}

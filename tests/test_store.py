@@ -78,6 +78,16 @@ def test_extend_drag_outfit_and_mark_done(tmp_path: Path):
     # Idempotent mark_done does not double-count total_done
     store.mark_done(idea["id"], ref_now=ref + timedelta(hours=2))
     assert store.load_state()["stats"]["total_done"] == 1
+    assert len(store.list_done_ideas()) == 1
+
+    # Reopen from fossil archive restores active status & decrements total_done
+    reopened = store.reopen_idea(idea["id"], extend_days=7, ref_now=ref + timedelta(hours=3))
+    assert reopened is not None
+    assert reopened["status"] == "active"
+    assert reopened["done_at"] is None
+    assert store.load_state()["stats"]["total_done"] == 0
+    assert len(store.list_ideas(include_done=False)) == 1
+    assert store.list_done_ideas() == []
 
 
 def test_palette_switching(tmp_path: Path):

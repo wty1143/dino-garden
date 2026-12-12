@@ -51,6 +51,7 @@ def _build_payload(
 ) -> dict[str, Any]:
     state = store.load_state()
     ideas = store.list_ideas(include_done=False)
+    done_ideas = store.list_done_ideas(limit=50)
     auth = get_auth_status(store.data_dir)
     connected = sync.has_service()
     if connected and not auth.get("authorized"):
@@ -78,6 +79,7 @@ def _build_payload(
         "sheet": sheet,
         "auth": auth,
         "ideas": ideas,
+        "done_ideas": done_ideas,
     }
     if extra:
         payload.update(extra)
@@ -216,6 +218,108 @@ def create_server(
                 for i in ideas
             ]
             text = f"共 {len(ideas)} 筆靈感：\n" + "\n".join(lines)
+        return CallToolResult(
+            content=[TextContent(type="text", text=text)],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(title="更新 DinoGarden 靈感（延期 / 調優先級 / 換裝 / 編輯）")
+    def update_idea(
+        idea_id: str,
+        priority: str | None = None,
+        extend_days: float | None = None,
+        set_days_left: float | None = None,
+        title: str | None = None,
+        notes: str | None = None,
+        outfit: str | None = None,
+        tags: list[str] | None = None,
+    ) -> CallToolResult:
+        """修改既有靈感的優先級、期限、標題、備註、穿搭或標籤，並同步至 Google Sheets。"""
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(
+                store, sync, {"requires_sheet_setup": True, "sync_result": ensured}
+            )
+            return CallToolResult(
+                content=[TextContent(type="text", text="無法更新：請先開啟 DinoGarden 完成 Google Sheets 連結。")],
+                structuredContent=payload,
+            )
+        updated = store.update_idea(
+            idea_id,
+            priority=priority,
+            extend_days=extend_days,
+            set_days_left=set_days_left,
+            title=title,
+            notes=notes,
+            outfit=outfit,
+            tags=tags,
+        )
+        if updated is None:
+            payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
+            return CallToolResult(
+                content=[TextContent(type="text", text=f"找不到靈感 ID：{idea_id}")],
+                structuredContent=payload,
+            )
+        sync_res = _safe_upsert(idea_id)
+        payload = _build_payload(store, sync, {"sync_result": sync_res, "selected_id": idea_id})
+        text = (
+            f"已更新靈感「{updated['title']}」（{updated['priority']}，"
+            f"穿搭：{updated['outfit']}，剩 {updated['days_left']} 天）並同步至 Google Sheets。"
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text=text)],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(title="完成 / 關閉 DinoGarden 靈感")
+    def complete_idea(idea_id: str) -> CallToolResult:
+        """將指定靈感標記為 done（移入化石博物館並同步更新 Google Sheets）。"""
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(
+                store, sync, {"requires_sheet_setup": True, "sync_result": ensured}
+            )
+            return CallToolResult(
+                content=[TextContent(type="text", text="無法完成：請先開啟 DinoGarden 完成 Google Sheets 連結。")],
+                structuredContent=payload,
+            )
+        done_item = store.mark_done(idea_id)
+        if done_item is None:
+            payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
+            return CallToolResult(
+                content=[TextContent(type="text", text=f"找不到靈感 ID：{idea_id}")],
+                structuredContent=payload,
+            )
+        sync_res = _safe_upsert(idea_id)
+        payload = _build_payload(store, sync, {"sync_result": sync_res, "completed_id": idea_id})
+        text = f"已完成靈感「{done_item['title']}」（{idea_id}），Google Sheets 已標記為 done。"
+        return CallToolResult(
+            content=[TextContent(type="text", text=text)],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(title="復活已完成的 DinoGarden 靈感")
+    def reopen_idea(idea_id: str, extend_days: float | None = None) -> CallToolResult:
+        """將化石博物館中的已完成靈感復活回花園，並同步 Google Sheets 為 active。"""
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(
+                store, sync, {"requires_sheet_setup": True, "sync_result": ensured}
+            )
+            return CallToolResult(
+                content=[TextContent(type="text", text="無法復活：請先開啟 DinoGarden 完成 Google Sheets 連結。")],
+                structuredContent=payload,
+            )
+        restored = store.reopen_idea(idea_id, extend_days=extend_days)
+        if restored is None:
+            payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
+            return CallToolResult(
+                content=[TextContent(type="text", text=f"找不到靈感 ID：{idea_id}")],
+                structuredContent=payload,
+            )
+        sync_res = _safe_upsert(idea_id)
+        payload = _build_payload(store, sync, {"sync_result": sync_res, "selected_id": idea_id})
+        text = f"已將「{restored['title']}」從化石博物館復活回花園（剩 {restored['days_left']} 天）！"
         return CallToolResult(
             content=[TextContent(type="text", text=text)],
             structuredContent=payload,
@@ -370,6 +474,37 @@ def create_server(
         )
         return CallToolResult(
             content=[TextContent(type="text", text="Completed")],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_reopen_idea(
+        idea_id: str, extend_days: float | None = None
+    ) -> CallToolResult:
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(
+                store,
+                sync,
+                {"requires_sheet_setup": True, "sync_result": ensured},
+            )
+            return CallToolResult(
+                content=[TextContent(type="text", text="Google Sheets setup required")],
+                structuredContent=payload,
+            )
+        restored = store.reopen_idea(idea_id, extend_days=extend_days)
+        if restored is None:
+            payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
+            return CallToolResult(
+                content=[TextContent(type="text", text="Not found")],
+                structuredContent=payload,
+            )
+        sync_res = _safe_upsert(idea_id)
+        payload = _build_payload(
+            store, sync, {"sync_result": sync_res, "selected_id": idea_id}
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text="Reopened")],
             structuredContent=payload,
         )
 

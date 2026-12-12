@@ -204,6 +204,23 @@ class IdeaStore:
             items.append(self._enrich(idea, ref, thresh))
         return items
 
+    def list_done_ideas(
+        self, limit: int = 50, ref_now: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        state = self.load_state()
+        ref = ref_now or now_dt()
+        thresh = float(state.get("urgent_threshold_days", 3))
+        done_items = [
+            self._enrich(idea, ref, thresh)
+            for idea in state["ideas"]
+            if idea.get("status") == "done"
+        ]
+        done_items.sort(
+            key=lambda x: str(x.get("done_at") or x.get("updated_at") or ""),
+            reverse=True,
+        )
+        return done_items[:limit]
+
     def get_idea(
         self, idea_id: str, ref_now: datetime | None = None
     ) -> dict[str, Any] | None:
@@ -339,6 +356,37 @@ class IdeaStore:
                 if was_active:
                     stats = state.setdefault("stats", {"total_done": 0})
                     stats["total_done"] = int(stats.get("total_done", 0)) + 1
+                self.save_state(state)
+                return self._enrich(idea, ref, thresh)
+        return None
+
+    def reopen_idea(
+        self,
+        idea_id: str,
+        extend_days: float | None = None,
+        ref_now: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        state = self.load_state()
+        ref = ref_now or now_dt()
+        thresh = float(state.get("urgent_threshold_days", 3))
+        for idea in state["ideas"]:
+            if idea.get("id") == idea_id:
+                was_done = idea.get("status") == "done"
+                now_iso = ref.isoformat(timespec="seconds")
+                idea["status"] = "active"
+                idea["done_at"] = None
+                if extend_days is not None:
+                    cur_exp = parse_iso(idea.get("expires_at")) or ref
+                    base = cur_exp if cur_exp > ref else ref
+                    new_exp = base + timedelta(days=float(extend_days))
+                    idea["expires_at"] = new_exp.isoformat(timespec="seconds")
+                    new_days = (new_exp - ref).total_seconds() / 86400.0
+                    if new_days > float(idea.get("ttl_days", 14)):
+                        idea["ttl_days"] = round(new_days, 2)
+                idea["updated_at"] = now_iso
+                if was_done:
+                    stats = state.setdefault("stats", {"total_done": 0})
+                    stats["total_done"] = max(0, int(stats.get("total_done", 0)) - 1)
                 self.save_state(state)
                 return self._enrich(idea, ref, thresh)
         return None
