@@ -127,6 +127,32 @@ function isNarrow(): boolean {
   return window.innerWidth < 520;
 }
 
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Sandboxed iframe may block Clipboard API; fall through to execCommand
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function showToast(msg: string, undo?: UndoAction) {
   toastMsg = msg;
   toastUndo = undo ?? null;
@@ -591,7 +617,7 @@ function renderInspector(payload: GardenPayload): string {
   return `
     <div class="inspector-card">
       <div class="insp-top">
-        <span class="insp-badge">${esc(idea.priority)} · ${esc(idea.id)}</span>
+        <span class="insp-badge" title="${esc(idea.id)}">${esc(idea.priority)}</span>
         <div class="insp-top-right">
           ${
             idea.source_conversation_id
@@ -618,6 +644,19 @@ function renderInspector(payload: GardenPayload): string {
                 <button type="submit" class="btn-primary sm">儲存</button>
               </div>
             </form>
+            <div class="insp-section">
+              <div class="section-label">外觀</div>
+              <div class="outfit-grid">
+                ${OUTFITS.map(
+                  (o) => `
+                    <button type="button" class="outfit-btn ${idea.outfit === o.key ? 'active' : ''}"
+                            data-outfit="${o.key}" title="${esc(o.label)}">
+                      ${o.emoji}
+                    </button>
+                  `,
+                ).join('')}
+              </div>
+            </div>
           `
           : `
             <div class="insp-hero">
@@ -636,20 +675,6 @@ function renderInspector(payload: GardenPayload): string {
             }
           `
       }
-
-      <div class="insp-section">
-        <div class="section-label">外觀</div>
-        <div class="outfit-grid">
-          ${OUTFITS.map(
-            (o) => `
-              <button class="outfit-btn ${idea.outfit === o.key ? 'active' : ''}"
-                      data-outfit="${o.key}" title="${esc(o.label)}">
-                ${o.emoji}
-              </button>
-            `,
-          ).join('')}
-        </div>
-      </div>
 
       <div class="expiry-box">
         <div class="expiry-row">
@@ -1043,13 +1068,7 @@ function wireEvents() {
       .join('\n');
 
     // Copy continuation prompt to clipboard so user can Cmd+V in parent conversation without auto-sending
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(draftPrompt);
-      copied = true;
-    } catch {
-      copied = false;
-    }
+    const copied = await copyText(draftPrompt);
 
     const caps = app.getHostCapabilities() as Record<string, unknown> | undefined;
     if (caps && caps.message) {
@@ -1063,13 +1082,17 @@ function wireEvents() {
             },
           ],
         });
-        showToast(copied ? '已送出原對話連結，並複製接續草稿（跳回後可貼上）' : '已在對話視窗送出原對話連結');
+        showToast(copied ? '已送出原對話連結，並複製接續草稿' : '已在對話視窗送出原對話連結');
         return;
       } catch {
         // Fallback below
       }
     }
-    showToast(copied ? `已複製接續草稿（原對話 ${convId.slice(0, 8)}…）` : `原對話 ID：${convId}`);
+    showToast(
+      copied
+        ? '已複製接續草稿（全頁模式無法直接跳轉，請切至原對話 Cmd+V 貼上）'
+        : `原對話 ID：${convId}`,
+    );
   });
 
   document.getElementById('btn-sync-sheet')?.addEventListener('click', handleSync);
@@ -1141,7 +1164,18 @@ function wireEvents() {
       const outfit = btn.dataset.outfit as OutfitKey;
       const idea = state?.ideas.find((i) => i.id === selectedId);
       if (idea) idea.outfit = outfit;
+      const draftTitle = (document.getElementById('edit-title') as HTMLInputElement | null)?.value;
+      const draftNotes = (document.getElementById('edit-notes') as HTMLTextAreaElement | null)?.value;
+      const draftTags = (document.getElementById('edit-tags') as HTMLInputElement | null)?.value;
       render();
+      if (draftTitle !== undefined) {
+        const titleEl = document.getElementById('edit-title') as HTMLInputElement | null;
+        const notesEl = document.getElementById('edit-notes') as HTMLTextAreaElement | null;
+        const tagsEl = document.getElementById('edit-tags') as HTMLInputElement | null;
+        if (titleEl) titleEl.value = draftTitle;
+        if (notesEl && draftNotes !== undefined) notesEl.value = draftNotes;
+        if (tagsEl && draftTags !== undefined) tagsEl.value = draftTags;
+      }
       await callServer('app_update_idea', { idea_id: selectedId, outfit });
     });
   });

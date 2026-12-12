@@ -798,24 +798,30 @@ const html = `<!doctype html>
     .empty-emoji { font-size: 28px; }
     .empty-text { font-size: 12px; color: var(--muted); }
 
-    .insp-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .insp-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .insp-kicker { font-size: 12px; font-weight: 700; color: var(--muted); }
-    .insp-top-right { display: flex; align-items: center; gap: 6px; }
+    .insp-top-right { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
     .insp-badge {
       font-family: var(--mono);
       font-size: 12px;
+      font-weight: 700;
       padding: 2px 8px;
       border-radius: 999px;
       background: var(--surface);
       border: 1px solid var(--border-soft);
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .mini-btn {
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--ink);
       border-radius: 6px;
-      padding: 2px 7px;
+      padding: 4px 8px;
       font-size: 12px;
+      line-height: 1.2;
+      white-space: nowrap;
+      flex-shrink: 0;
       cursor: pointer;
     }
 
