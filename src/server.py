@@ -1,0 +1,435 @@
+from __future__ import annotations
+
+import argparse
+import base64
+import os
+from pathlib import Path
+from typing import Any
+
+from mcp.server.mcpserver import MCPServer
+from mcp.types import CallToolResult, Icon, TextContent
+
+from . import __version__
+from .google_auth import get_auth_status, run_interactive_auth
+from .sheets_sync import SheetsSync
+from .store import PROJECT_ROOT, IdeaStore, get_data_dir
+from .updater import apply_update, check_for_updates, get_short_head
+
+APP_URI = "ui://dinogarden/app.html"
+
+PANE_META = {
+    "ui": {"resourceUri": APP_URI},
+    "com.google.antigravity/ui": {
+        "entrypoints": [
+            {"type": "aux_pane", "title": "DinoGarden"},
+            {"type": "global", "title": "DinoGarden"},
+        ]
+    },
+}
+
+APP_ONLY_META = {"ui": {"visibility": ["app"]}}
+
+
+def _load_logo_icons() -> list[Icon]:
+    logo_path = PROJECT_ROOT / "assets" / "logo.svg"
+    if not logo_path.exists():
+        return []
+    encoded = base64.b64encode(logo_path.read_bytes()).decode("ascii")
+    return [
+        Icon(
+            src=f"data:image/svg+xml;base64,{encoded}",
+            mimeType="image/svg+xml",
+            sizes=["128x128"],
+        )
+    ]
+
+
+def _build_payload(
+    store: IdeaStore,
+    sync: SheetsSync,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    state = store.load_state()
+    ideas = store.list_ideas(include_done=False)
+    auth = get_auth_status(store.data_dir)
+    connected = sync.has_service()
+    if connected and not auth.get("authorized"):
+        auth["authorized"] = True
+
+    sheet = state.get("sheet", {})
+    sheet_ready = bool(connected and (sheet.get("spreadsheet_id") or "").strip())
+
+    urgent_count = sum(1 for i in ideas if i.get("is_urgent"))
+    expired_count = sum(1 for i in ideas if i.get("is_expired"))
+
+    payload: dict[str, Any] = {
+        "version": __version__,
+        "git_commit": get_short_head(),
+        "palette": "morandi",
+        "default_ttl_days": state.get("default_ttl_days", 14),
+        "urgent_threshold_days": state.get("urgent_threshold_days", 3),
+        "sheet_ready": sheet_ready,
+        "stats": {
+            "active_count": len(ideas),
+            "urgent_count": urgent_count,
+            "expired_count": expired_count,
+            "total_done": int(state.get("stats", {}).get("total_done", 0)),
+        },
+        "sheet": sheet,
+        "auth": auth,
+        "ideas": ideas,
+    }
+    if extra:
+        payload.update(extra)
+    return payload
+
+
+def create_server(
+    data_dir: Path, sync_factory: Any | None = None
+) -> MCPServer:
+    mcp = MCPServer("dino-garden")
+    store = IdeaStore(data_dir)
+    sync = SheetsSync(store, service_factory=sync_factory)
+    logo_icons = _load_logo_icons()
+
+    def _require_sheet() -> dict[str, Any]:
+        try:
+            return sync.ensure_spreadsheet()
+        except Exception as exc:
+            return {"synced": False, "reason": f"error: {exc}"}
+
+    def _safe_upsert(idea_id: str) -> dict[str, Any]:
+        try:
+            return sync.upsert_idea(idea_id)
+        except Exception as exc:
+            return {"synced": False, "reason": f"error: {exc}"}
+
+    @mcp.resource(
+        APP_URI,
+        name="DinoGarden",
+        mime_type="text/html;profile=mcp-app",
+        meta={"ui": {"prefersBorder": False}},
+    )
+    def app_html() -> str:
+        override = os.environ.get("DINOGARDEN_APP_HTML")
+        html_path = (
+            Path(override) if override else (PROJECT_ROOT / "ui" / "dist" / "app.html")
+        )
+        if not html_path.exists():
+            return "<html><body><h3>DinoGarden UI 尚未建置，請於 ui/ 執行 npm run build</h3></body></html>"
+        return html_path.read_text(encoding="utf-8")
+
+    @mcp.tool(
+        name="open_dino_garden",
+        title="DinoGarden",
+        icons=logo_icons,
+        meta=PANE_META,
+    )
+    def open_dino_garden() -> CallToolResult:
+        """開啟 DinoGarden 莫蘭迪恐龍靈感花園（Sidecar / 全頁檢視）。"""
+        # Auto-create spreadsheet if user already authorized Google Sheets
+        if sync.has_service():
+            _require_sheet()
+        payload = _build_payload(store, sync)
+        if not payload["sheet_ready"]:
+            text = (
+                "DinoGarden 尚未連結 Google Sheets。"
+                "請在開啟的 DinoGarden 面板點選「🔐 授權並建立 Google Sheets」完成一次性設定。"
+            )
+        else:
+            s = payload["stats"]
+            text = (
+                f"DinoGarden v{__version__}：目前花園裡有 {s['active_count']} 隻靈感恐龍"
+                f"（緊急 {s['urgent_count']} 隻，已過期 {s['expired_count']} 隻），"
+                f"累積完成 {s['total_done']} 筆。"
+            )
+        return CallToolResult(
+            content=[TextContent(type="text", text=text)],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(title="新增靈感至 DinoGarden")
+    def add_idea(
+        title: str,
+        notes: str = "",
+        priority: str = "P2",
+        ttl_days: float = 14,
+        outfit: str = "",
+        tags: list[str] | None = None,
+    ) -> CallToolResult:
+        """新增一筆靈感至 DinoGarden 並同步至 Google Sheets（必須先連結 Google Sheets）。"""
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(
+                store,
+                sync,
+                {
+                    "requires_sheet_setup": True,
+                    "sync_result": ensured,
+                },
+            )
+            text = (
+                "無法新增靈感：DinoGarden 需要先連結並建立 Google Sheets。"
+                "請先打開 DinoGarden（open_dino_garden）並完成 Google Sheets 授權設定。"
+            )
+            return CallToolResult(
+                content=[TextContent(type="text", text=text)],
+                structuredContent=payload,
+            )
+
+        idea = store.add_idea(
+            title=title,
+            notes=notes,
+            priority=priority,
+            ttl_days=ttl_days,
+            outfit=outfit or None,
+            tags=tags,
+        )
+        sync_res = _safe_upsert(idea["id"])
+        payload = _build_payload(
+            store,
+            sync,
+            {"last_action": {"type": "add", "idea": idea, "sync": sync_res}},
+        )
+        text = (
+            f"已孵化靈感「{idea['title']}」（{idea['id']}，{idea['priority']}，"
+            f"穿搭：{idea['outfit']}，剩 {idea['days_left']} 天）並已同步至 Google Sheets。"
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text=text)],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(title="列出 DinoGarden 靈感")
+    def list_ideas(include_done: bool = False) -> CallToolResult:
+        """查詢 DinoGarden 中目前活躍（或包含已完成）的靈感清單。"""
+        ideas = store.list_ideas(include_done=include_done)
+        payload = _build_payload(store, sync)
+        if not payload["sheet_ready"]:
+            text = "DinoGarden 尚未連結 Google Sheets，請先完成授權並建立試算表。"
+        elif not ideas:
+            text = "DinoGarden 目前空空的，還沒有活躍的靈感恐龍！"
+        else:
+            lines = [
+                f"- [{i['quadrant']}][{i['priority']}] {i['title']} "
+                f"(id={i['id']}, outfit={i['outfit']}, 剩 {i['days_left']} 天, status={i['status']})"
+                for i in ideas
+            ]
+            text = f"共 {len(ideas)} 筆靈感：\n" + "\n".join(lines)
+        return CallToolResult(
+            content=[TextContent(type="text", text=text)],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(title="同步 DinoGarden 與 Google Sheets")
+    def sync_dino_garden() -> CallToolResult:
+        """與 Google Sheets 雙向同步（若尚未建表則自動建立 DinoGarden 試算表）。"""
+        try:
+            sync_res = sync.pull_merge()
+        except Exception as exc:
+            sync_res = {"synced": False, "reason": f"error: {exc}"}
+        payload = _build_payload(store, sync, {"sync_result": sync_res})
+        if sync_res.get("synced"):
+            text = (
+                f"Google Sheets 同步完成！試算表：{sync_res.get('spreadsheet_url')} "
+                f"(匯入 {sync_res.get('imported', 0)}、更新 {sync_res.get('updated_local', 0)}、"
+                f"上傳 {sync_res.get('pushed_remote', 0)})。"
+            )
+        else:
+            text = (
+                f"尚未連結 Google Sheets（{sync_res.get('reason', 'not_authenticated')}），"
+                "請開啟 DinoGarden 完成 Google 授權。"
+            )
+        return CallToolResult(
+            content=[TextContent(type="text", text=text)],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_get_state() -> CallToolResult:
+        if sync.has_service():
+            _require_sheet()
+        payload = _build_payload(store, sync)
+        return CallToolResult(
+            content=[TextContent(type="text", text="OK")],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_create_idea(
+        title: str,
+        notes: str = "",
+        priority: str = "P2",
+        ttl_days: float = 14,
+        outfit: str = "",
+        tags: list[str] | None = None,
+    ) -> CallToolResult:
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(
+                store,
+                sync,
+                {"requires_sheet_setup": True, "sync_result": ensured},
+            )
+            return CallToolResult(
+                content=[TextContent(type="text", text="Google Sheets setup required")],
+                structuredContent=payload,
+            )
+
+        idea = store.add_idea(
+            title=title,
+            notes=notes,
+            priority=priority,
+            ttl_days=ttl_days,
+            outfit=outfit or None,
+            tags=tags,
+        )
+        sync_res = _safe_upsert(idea["id"])
+        payload = _build_payload(
+            store, sync, {"sync_result": sync_res, "selected_id": idea["id"]}
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text="Created")],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_update_idea(
+        idea_id: str,
+        priority: str | None = None,
+        extend_days: float | None = None,
+        set_days_left: float | None = None,
+        expires_at: str | None = None,
+        title: str | None = None,
+        notes: str | None = None,
+        outfit: str | None = None,
+        tags: list[str] | None = None,
+    ) -> CallToolResult:
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(
+                store,
+                sync,
+                {"requires_sheet_setup": True, "sync_result": ensured},
+            )
+            return CallToolResult(
+                content=[TextContent(type="text", text="Google Sheets setup required")],
+                structuredContent=payload,
+            )
+
+        updated = store.update_idea(
+            idea_id,
+            priority=priority,
+            extend_days=extend_days,
+            set_days_left=set_days_left,
+            expires_at=expires_at,
+            title=title,
+            notes=notes,
+            outfit=outfit,
+            tags=tags,
+        )
+        if updated is None:
+            payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
+            return CallToolResult(
+                content=[TextContent(type="text", text="Not found")],
+                structuredContent=payload,
+            )
+        sync_res = _safe_upsert(idea_id)
+        payload = _build_payload(
+            store, sync, {"sync_result": sync_res, "selected_id": idea_id}
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text="Updated")],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_complete_idea(idea_id: str) -> CallToolResult:
+        ensured = _require_sheet()
+        if not ensured.get("synced"):
+            payload = _build_payload(
+                store,
+                sync,
+                {"requires_sheet_setup": True, "sync_result": ensured},
+            )
+            return CallToolResult(
+                content=[TextContent(type="text", text="Google Sheets setup required")],
+                structuredContent=payload,
+            )
+
+        done_item = store.mark_done(idea_id)
+        if done_item is None:
+            payload = _build_payload(store, sync, {"error": f"Idea not found: {idea_id}"})
+            return CallToolResult(
+                content=[TextContent(type="text", text="Not found")],
+                structuredContent=payload,
+            )
+        sync_res = _safe_upsert(idea_id)
+        payload = _build_payload(
+            store, sync, {"sync_result": sync_res, "completed_id": idea_id}
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text="Completed")],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_sync_sheets() -> CallToolResult:
+        try:
+            sync_res = sync.pull_merge()
+        except Exception as exc:
+            sync_res = {"synced": False, "reason": f"error: {exc}"}
+        payload = _build_payload(store, sync, {"sync_result": sync_res})
+        return CallToolResult(
+            content=[TextContent(type="text", text="Synced" if sync_res.get("synced") else "RequiresAuth")],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_start_google_auth() -> CallToolResult:
+        res = run_interactive_auth(store.data_dir)
+        sync_res = None
+        if res.get("ok"):
+            try:
+                sync_res = sync.pull_merge()
+            except Exception as exc:
+                sync_res = {"synced": False, "reason": f"error: {exc}"}
+        payload = _build_payload(store, sync, {"auth_result": res, "sync_result": sync_res})
+        return CallToolResult(
+            content=[TextContent(type="text", text="Authorized" if res.get("ok") else res.get("error", "Error"))],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_check_update() -> CallToolResult:
+        info = check_for_updates()
+        payload = _build_payload(store, sync, {"update_info": info})
+        return CallToolResult(
+            content=[TextContent(type="text", text="UpdateAvailable" if info.get("update_available") else "UpToDate")],
+            structuredContent=payload,
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_apply_update() -> CallToolResult:
+        res = apply_update()
+        info = check_for_updates() if res.get("ok") else None
+        payload = _build_payload(store, sync, {"update_result": res, "update_info": info})
+        return CallToolResult(
+            content=[TextContent(type="text", text=res.get("message") or res.get("error", "Error"))],
+            structuredContent=payload,
+        )
+
+    return mcp
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="DinoGarden MCP App Server")
+    parser.add_argument("--data-dir", default=None, help="Persistent plugin data directory")
+    args, _ = parser.parse_known_args()
+    data_dir = get_data_dir(args.data_dir)
+    mcp = create_server(data_dir)
+    mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

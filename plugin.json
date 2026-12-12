@@ -1,0 +1,13 @@
+{
+  "name": "dino-garden",
+  "displayName": "DinoGarden",
+  "version": "0.2.0",
+  "description": "DinoGarden：莫蘭迪像素 Chrome Dino 靈感花園，結合 10 款 3D 變裝配件、四象限動態賽道，並以 Google Sheets 作為必要雲端資料庫即時同步。",
+  "author": "Yuanyuan Wang",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "幫我打開 DinoGarden 看看有哪些快過期的靈感",
+    "記一個 P1 靈感：週末做一個像素風恐龍番茄鐘",
+    "幫我同步 DinoGarden 與 Google Sheets"
+  ]
+}

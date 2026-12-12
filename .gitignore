@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+ui/node_modules/
+data/
+state.json
+token.json
+credentials.json
+client_secret.json
+.DS_Store

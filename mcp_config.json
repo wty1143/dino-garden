@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "garden": {
+      "command": "bash",
+      "args": [
+        "${PLUGIN_ROOT}/bin/dino-garden-server",
+        "--data-dir=${PLUGIN_DATA}"
+      ]
+    }
+  }
+}
