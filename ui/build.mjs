@@ -367,9 +367,9 @@ const html = `<!doctype html>
       position: absolute;
       top: 0;
       bottom: 0;
-      right: 16px;
+      right: 0;
       width: 10px;
-      opacity: 0.42;
+      opacity: 0.45;
       background-image: conic-gradient(
         rgba(243, 240, 232, 0.9) 90deg,
         rgba(44, 48, 53, 0.85) 90deg 180deg,
@@ -378,13 +378,13 @@ const html = `<!doctype html>
       );
       background-size: 10px 10px;
       border-left: 1px solid rgba(199, 115, 104, 0.4);
-      border-right: 1px solid rgba(199, 115, 104, 0.4);
     }
     .finish-flag {
       position: absolute;
-      right: 2px;
+      right: 8px;
       z-index: 2;
       opacity: 0.92;
+      transform: scaleX(-1);
     }
     .finish-flag-mid { bottom: calc(50% - 2px); }
     .finish-flag-bot { bottom: 11px; }
@@ -557,6 +557,7 @@ const html = `<!doctype html>
     }
     .quad-Q2 { border-right: 1px dashed var(--border); }
     .quad-Q4 { border-right: 1px dashed var(--border); }
+    .quad-Q1, .quad-Q3 { padding-right: 22px; }
     .quad-head {
       display: flex;
       align-items: center;
